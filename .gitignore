@@ -1,0 +1,25 @@
+# OS artifacts
+.DS_Store
+__MACOSX/
+
+# Generic secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Orchestrator runtime state is also protected by .agent-state/.gitignore
+.agent-state/status.json
+.agent-state/reports/*.json
+!.agent-state/reports/.gitkeep
+
+# Namespaced orchestrator environment and caches
+.tools/work-package-orchestrator/.venv/
+.tools/work-package-orchestrator/.pytest_cache/
+.tools/work-package-orchestrator/.mypy_cache/
+.tools/work-package-orchestrator/.ruff_cache/
+.tools/work-package-orchestrator/**/__pycache__/
+*.py[cod]
+
+# ChatGPT Pro planning bundle handoff
+/project_orchestrator_bundle.zip
+/project_orchestrator_bundle.validation-errors.txt

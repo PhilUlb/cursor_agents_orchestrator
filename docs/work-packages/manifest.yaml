@@ -1,0 +1,10 @@
+version: 1
+
+work_packages:
+  - id: WP-001
+    title: Example package — replace before execution
+    file: docs/work-packages/WP-001-example.md
+    depends_on: []
+    enabled: false
+    verification_commands:
+      - uv run --project .tools/work-package-orchestrator python .tools/work-package-orchestrator/run_work_packages.py --validate-only
