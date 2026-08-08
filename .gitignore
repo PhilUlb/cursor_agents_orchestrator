@@ -22,4 +22,5 @@ __MACOSX/
 
 # ChatGPT Pro planning bundle handoff
 /project_orchestrator_bundle.zip
+/project_orchestrator_bundle/
 /project_orchestrator_bundle.validation-errors.txt

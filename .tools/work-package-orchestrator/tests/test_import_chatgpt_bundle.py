@@ -141,19 +141,62 @@ def complete_payload() -> dict[str, str]:
     }
 
 
-def create_bundle(repo: Path, payload: dict[str, str] | None = None) -> Path:
-    selected = complete_payload() if payload is None else payload
-    manifest = {
+def bundle_manifest(payload: dict[str, str]) -> dict[str, object]:
+    return {
         "format_version": 1,
         "bundle_type": "cursor-work-package-project-layer",
-        "add_or_replace": list(selected),
+        "add_or_replace": list(payload),
         "delete": ["docs/work-packages/WP-001-example.md"],
     }
+
+
+def create_bundle(
+    repo: Path,
+    payload: dict[str, str] | None = None,
+    *,
+    include_os_artifacts: bool = False,
+) -> Path:
+    selected = complete_payload() if payload is None else payload
     bundle = repo / "project_orchestrator_bundle.zip"
     with zipfile.ZipFile(bundle, "w") as archive:
-        archive.writestr("_bundle_manifest.json", json.dumps(manifest))
+        archive.writestr(
+            "_bundle_manifest.json",
+            json.dumps(bundle_manifest(selected)),
+        )
         for relative, content in selected.items():
             archive.writestr(relative, content)
+        if include_os_artifacts:
+            archive.writestr(".DS_Store", "ignored metadata")
+            archive.writestr("__MACOSX/._AGENTS.md", "ignored metadata")
+    return bundle
+
+
+def create_directory_bundle(
+    repo: Path,
+    payload: dict[str, str] | None = None,
+    *,
+    include_os_artifacts: bool = False,
+    name: str = "project_orchestrator_bundle",
+) -> Path:
+    selected = complete_payload() if payload is None else payload
+    bundle = repo / name
+    bundle.mkdir()
+    (bundle / "_bundle_manifest.json").write_text(
+        json.dumps(bundle_manifest(selected)),
+        encoding="utf-8",
+    )
+    for relative, content in selected.items():
+        target = bundle / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    if include_os_artifacts:
+        (bundle / ".DS_Store").write_text("ignored metadata", encoding="utf-8")
+        macos = bundle / "__MACOSX"
+        macos.mkdir()
+        (macos / "._AGENTS.md").write_text(
+            "ignored metadata",
+            encoding="utf-8",
+        )
     return bundle
 
 
@@ -184,6 +227,79 @@ def test_root_import_applies_valid_bundle_and_deletes_zip(
     ).exists()
 
 
+def test_root_import_applies_unzipped_bundle_and_ignores_os_artifacts(
+    root_bundle_importer_module: ModuleType,
+    bundle_installer_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    repo = create_repo(tmp_path)
+    bundle = create_directory_bundle(repo, include_os_artifacts=True)
+
+    result = root_bundle_importer_module.main(
+        [],
+        repo_root=repo,
+        engine=bundle_installer_module,
+        contract_validator=lambda _root: "validated contracts",
+    )
+
+    assert result == 0
+    assert not bundle.exists()
+    assert (repo / "AGENTS.md").read_text(encoding="utf-8").startswith(
+        "# Project Agent Rules"
+    )
+    assert not (repo / "docs/work-packages/WP-001-example.md").exists()
+    assert (repo / "docs/work-packages/WP-001-foundation.md").is_file()
+
+
+def test_root_import_zip_ignores_known_os_artifacts(
+    root_bundle_importer_module: ModuleType,
+    bundle_installer_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    repo = create_repo(tmp_path)
+    bundle = create_bundle(repo, include_os_artifacts=True)
+
+    result = root_bundle_importer_module.main(
+        [],
+        repo_root=repo,
+        engine=bundle_installer_module,
+        contract_validator=lambda _root: "validated contracts",
+    )
+
+    assert result == 0
+    assert not bundle.exists()
+    assert (repo / "docs/work-packages/WP-001-foundation.md").is_file()
+
+
+def test_default_bundle_resolution_prefers_zip_over_directory(
+    root_bundle_importer_module: ModuleType,
+    bundle_installer_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    repo = create_repo(tmp_path)
+    zip_bundle = create_bundle(repo)
+    directory_payload = complete_payload()
+    directory_payload["AGENTS.md"] = (
+        "# Directory-only Agent Rules\n\n"
+        + "This content must not be selected while the default ZIP exists. " * 8
+    )
+    directory_bundle = create_directory_bundle(repo, directory_payload)
+
+    result = root_bundle_importer_module.main(
+        [],
+        repo_root=repo,
+        engine=bundle_installer_module,
+        contract_validator=lambda _root: "validated contracts",
+    )
+
+    assert result == 0
+    assert not zip_bundle.exists()
+    assert directory_bundle.is_dir()
+    assert (repo / "AGENTS.md").read_text(encoding="utf-8").startswith(
+        "# Project Agent Rules"
+    )
+
+
 def test_root_import_dry_run_keeps_zip_and_repository_unchanged(
     root_bundle_importer_module: ModuleType,
     bundle_installer_module: ModuleType,
@@ -201,6 +317,29 @@ def test_root_import_dry_run_keeps_zip_and_repository_unchanged(
 
     assert result == 0
     assert bundle.is_file()
+    assert (repo / "AGENTS.md").read_text(encoding="utf-8") == "original agents\n"
+    assert (repo / "docs/work-packages/WP-001-example.md").is_file()
+    assert not (repo / "docs/work-packages/WP-001-foundation.md").exists()
+
+
+def test_root_import_dry_run_keeps_unzipped_directory_unchanged(
+    root_bundle_importer_module: ModuleType,
+    bundle_installer_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    repo = create_repo(tmp_path)
+    bundle = create_directory_bundle(repo, include_os_artifacts=True)
+
+    result = root_bundle_importer_module.main(
+        ["--dry-run"],
+        repo_root=repo,
+        engine=bundle_installer_module,
+        contract_validator=lambda _root: "must not run",
+    )
+
+    assert result == 0
+    assert bundle.is_dir()
+    assert (bundle / ".DS_Store").is_file()
     assert (repo / "AGENTS.md").read_text(encoding="utf-8") == "original agents\n"
     assert (repo / "docs/work-packages/WP-001-example.md").is_file()
     assert not (repo / "docs/work-packages/WP-001-foundation.md").exists()
@@ -249,6 +388,29 @@ def test_missing_default_bundle_reports_other_root_zip_candidates(
     assert "IMPORT-BUNDLE-001" in report_text
     assert "chatgpt-output.zip" in report_text
     assert "rename the intended root ZIP" in report_text
+
+
+def test_missing_default_bundle_reports_other_root_directory_candidates(
+    root_bundle_importer_module: ModuleType,
+    bundle_installer_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    repo = create_repo(tmp_path)
+    create_directory_bundle(repo, name="chatgpt-output")
+
+    result = root_bundle_importer_module.main(
+        [],
+        repo_root=repo,
+        engine=bundle_installer_module,
+        contract_validator=lambda _root: "must not run",
+    )
+
+    report = repo / "project_orchestrator_bundle.validation-errors.txt"
+    assert result == 1
+    report_text = report.read_text(encoding="utf-8")
+    assert "IMPORT-BUNDLE-001" in report_text
+    assert "chatgpt-output/" in report_text
+    assert "rename the intended root ZIP/directory" in report_text
 
 
 def test_root_import_reports_invalid_bundle_and_retains_zip(
@@ -366,3 +528,24 @@ def test_keep_zip_option_preserves_successful_input_archive(
     assert result == 0
     assert bundle.is_file()
     assert (repo / "docs/work-packages/WP-001-foundation.md").is_file()
+
+
+def test_keep_zip_option_preserves_successful_directory_input(
+    root_bundle_importer_module: ModuleType,
+    bundle_installer_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    repo = create_repo(tmp_path)
+    bundle = create_directory_bundle(repo)
+
+    result = root_bundle_importer_module.main(
+        ["--keep-zip"],
+        repo_root=repo,
+        engine=bundle_installer_module,
+        contract_validator=lambda _root: "validated contracts",
+    )
+
+    assert result == 0
+    assert bundle.is_dir()
+    assert (repo / "docs/work-packages/WP-001-foundation.md").is_file()
+

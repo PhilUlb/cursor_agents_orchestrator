@@ -54,6 +54,12 @@ repository-root/
 In an existing repository, any other files and directories may sit alongside these paths.
 The installer manages only the explicitly documented paths.
 
+The planning layer has exactly one canonical location: `docs/`. There are no orchestrator
+aliases at repository root named `source/`, `architecture/`, or `work-packages/`. The source
+map is `docs/source/README.md`, stable architecture is under `docs/architecture/`, and every
+manifest or work package is under `docs/work-packages/`. Importers, prompts, manifests, and
+agents must use those paths exclusively.
+
 # 1. Where does the orchestrator live?
 
 The executable orchestrator itself lives here:
@@ -75,7 +81,7 @@ docs/work-packages/manifest.yaml
 | `.tools/work-package-orchestrator/run_work_packages.py` | Loads the manifest and status, starts a fresh Cursor process per WP, validates the completion report, re-runs the verifications independently, and updates the status. |
 | `.tools/work-package-orchestrator/config/orchestrator.json` | Cursor command, shell, timeouts, report requirement, independent verification, and stop-on-failure. |
 | `.tools/work-package-orchestrator/config/work-package-prompt.md` | Prompt template filled per run with WP ID, WP file, and verification commands. |
-| `import_chatgpt_bundle.py` | Root entry point for the structurally validated, transactional reimport of the ChatGPT Pro bundle; deletes the ZIP only after a successful `--validate-only`. |
+| `import_chatgpt_bundle.py` | Root entry point for structurally validated, transactional reimport from a ZIP or unzipped bundle directory; deletes a root handoff only after a successful `--validate-only`. |
 | `.tools/work-package-orchestrator/apply_project_bundle.py` | Dependency-free low-level engine for ZIP allowlist, path safety, dry run, backups, and rollback. |
 | `docs/work-packages/manifest.yaml` | Order, dependencies, activation status, and verification commands. |
 | `.agent-state/status.json` | Created on the first real run and holds `running`, `failed`, or `completed` per WP. |
@@ -622,11 +628,24 @@ WP sequence cannot remain unnoticed alongside the new sequence.
 
 ## One-command reimport from the repository root
 
-Place the downloaded ZIP with its unchanged filename directly in the repository root:
+Use either of these equivalent handoff forms:
 
 ```text
 <repository-root>/project_orchestrator_bundle.zip
 ```
+
+or an already unzipped directory whose manifest is directly inside it:
+
+```text
+<repository-root>/project_orchestrator_bundle/
+├── _bundle_manifest.json
+├── AGENTS.md
+└── docs/
+```
+
+Do not add another wrapper directory below `project_orchestrator_bundle/`. When both the ZIP
+and directory exist, the ZIP takes precedence. Known macOS packaging artifacts (`.DS_Store`
+and anything below `__MACOSX/`) are ignored in either form.
 
 Then run:
 
@@ -642,59 +661,67 @@ py import_chatgpt_bundle.py
 
 The root importer proceeds without further prompts in this order:
 
-1. checks that the repository, low-level importer, and bundle are present;
-2. validates ZIP security, manifest schema, allowlist, UTF-8, required files, WP
+1. checks that the repository, low-level importer, and selected bundle input are present;
+2. exposes a ZIP or unzipped directory through the same validation engine while filtering
+   only the known OS artifacts named above;
+3. validates archive/path security, manifest schema, allowlist, UTF-8, required files, WP
    filenames, remaining skeleton placeholders, and the complete cleanup of existing
    `WP-*.md` files;
-3. shows the exact plan as `ADD`, `REPLACE`, `DELETE`, or `DELETE-MISSING`;
-4. before the first file change, checks that the already initialized namespaced `.venv`
+4. shows the exact plan as `ADD`, `REPLACE`, `DELETE`, or `DELETE-MISSING`;
+5. before the first file change, checks that the already initialized namespaced `.venv`
    exists and can load PyYAML;
-5. creates transactional backups and applies only the manifested files;
-6. within **the same transaction**, using the already initialized
+6. creates transactional backups and applies only the manifested files;
+7. within **the same transaction**, using the already initialized
    `.tools/work-package-orchestrator/.venv`, runs the full orchestrator gate:
 
    ```bash
    python .tools/work-package-orchestrator/run_work_packages.py --validate-only
    ```
 
-7. on error, rolls back all bundle changes;
-8. deletes `project_orchestrator_bundle.zip` only after a fully successful import and a
+8. on error, rolls back all bundle changes;
+9. deletes a root-level input ZIP or directory only after a fully successful import and a
    passed `--validate-only`.
 
-The ZIP must therefore already exist outside the repository before import, typically in
-the downloads folder. Deleting the root copy is intentional.
+Deleting the root handoff copy after successful import is intentional. Inputs outside the
+repository root are retained automatically.
 
-## Dry run and retaining the ZIP
+## Dry run and retaining the input
 
-Validate only the ZIP and handoff structure and show the file plan:
+Validate the ZIP or directory handoff structure and show the file plan:
 
 ```bash
 python3 import_chatgpt_bundle.py --dry-run
 ```
 
-The dry run changes nothing and retains the ZIP. The final WP/manifest contract is
+The dry run changes nothing and retains the input. The final WP/manifest contract is
 additionally checked during the real import inside the rollback transaction via
 `--validate-only`.
 
-Import successfully but exceptionally keep the root copy of the ZIP:
+Import successfully but exceptionally keep the root-level ZIP or directory. The historical
+option name remains valid for compatibility:
 
 ```bash
 python3 import_chatgpt_bundle.py --keep-zip
 ```
 
-A different path is explicitly supported; a ZIP outside the repository root is not
-deleted for safety reasons even without `--keep-zip`:
+A different ZIP or directory path is explicitly supported; an input outside the repository
+root is not deleted for safety reasons even without `--keep-zip`:
 
 ```bash
 python3 import_chatgpt_bundle.py \
   --bundle /path/to/project_orchestrator_bundle.zip
 ```
 
+```bash
+python3 import_chatgpt_bundle.py \
+  --bundle /path/to/project_orchestrator_bundle
+```
+
 ## Error output for manual correction or a ChatGPT Pro second pass
 
 On every validation or import error:
 
-- the ZIP is **not** deleted;
+- the input ZIP or directory is **not** deleted;
 - file changes already started successfully are rolled back;
 - the console contains a deterministic error code and the concrete cause;
 - additionally, the following is created in the repository root:
@@ -707,13 +734,14 @@ The report contains the problem, correction instructions, and repository status.
 errors in the bundle or WP contract it also includes a ready-made second-pass handoff.
 For local setup, environment, invocation, or cleanup problems it instead states
 explicitly that another ChatGPT Pro pass would not fix anything. You can either correct a
-bundle or contract path manually, or give ChatGPT Pro the rejected ZIP plus this report
-and the same original inputs. The import script makes no LLM calls whatsoever.
+bundle or contract path manually, or give ChatGPT Pro the rejected bundle content plus
+this report and the same original inputs. The required second-pass output remains a ZIP
+named `project_orchestrator_bundle.zip`. The import script makes no LLM calls whatsoever.
 
-The shipped template `.gitignore` includes the error report and the root copy of the
-bundle ZIP. If the skeleton is applied to an existing repository with **Merge**, that
+The shipped template `.gitignore` includes the error report and both supported root handoff
+forms. If the skeleton is applied to an existing repository with **Merge**, that
 repository's existing `.gitignore` remains untouched by definition; add
-`/project_orchestrator_bundle.zip` and
+`/project_orchestrator_bundle.zip`, `/project_orchestrator_bundle/`, and
 `/project_orchestrator_bundle.validation-errors.txt` there if needed. A dry run also does
 not modify an existing older error report. After a successful real import it is removed.
 
@@ -729,7 +757,7 @@ python3 .tools/work-package-orchestrator/apply_project_bundle.py \
 
 The normal workflow, however, uses `python3 import_chatgpt_bundle.py`, because only this
 root entry point combines the full bundle contract, the final orchestrator gate, and
-deletion of the ZIP into a closed flow.
+safe cleanup of the selected root handoff into a closed flow.
 
 # 13. Testing Cursor before the orchestrator
 

@@ -49,6 +49,8 @@ def test_namespaced_readme_is_self_contained() -> None:
     assert "ChatGPT Pro" in guide
     assert "import_chatgpt_bundle.py" in guide
     assert "project_orchestrator_bundle.validation-errors.txt" in guide
+    assert "project_orchestrator_bundle/" in guide
+    assert "exactly one canonical location: `docs/`" in guide
     assert "docs/source/README.md" in guide
     assert "docs/architecture/*.md" in guide
     assert "uv run --project .tools/work-package-orchestrator" in guide

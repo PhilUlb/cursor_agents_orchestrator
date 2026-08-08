@@ -39,6 +39,8 @@ You may change or create files only at these repository-relative paths:
 
 For `docs/architecture/*.md`, the wildcard means Markdown files directly inside
 `docs/architecture/`; it does not permit nested directories or non-Markdown files.
+The planning roots are canonical only below `docs/`; never create repository-root aliases
+named `source/`, `architecture/`, or `work-packages/`.
 
 Everything else is read-only, including application code, tests, schemas outside the
 allowed paths, existing project documentation outside the allowed paths, CI files,
