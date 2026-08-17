@@ -1,13 +1,17 @@
 {
-  "cursor_command": [
-    "agent",
-    "--print",
-    "--force",
-    "--trust",
-    "--model",
-    "auto"
-  ],
-  "prompt_via_stdin": false,
+  "version": 2,
+  "agent": {
+    "provider": "cursor",
+    "command": [
+      "agent",
+      "--print",
+      "--force",
+      "--trust",
+      "--model",
+      "auto"
+    ],
+    "prompt_via_stdin": false
+  },
   "timeout_seconds": 7200,
   "verification_timeout_seconds": 1800,
   "require_completion_report": true,
@@ -18,5 +22,15 @@
     "-lc"
   ],
   "environment": {},
-  "prompt_template": "config/work-package-prompt.md"
+  "prompt_template": "config/work-package-prompt.md",
+  "global_gate": {
+    "enabled": true,
+    "command": [
+      "python3",
+      ".tools/agent-harness/harness.py",
+      "check",
+      "--json"
+    ],
+    "timeout_seconds": 1800
+  }
 }

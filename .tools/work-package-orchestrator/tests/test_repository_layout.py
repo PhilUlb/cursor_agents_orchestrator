@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 TOOL_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = TOOL_ROOT.parents[1]
 
@@ -35,6 +34,7 @@ def test_required_orchestrator_files_exist() -> None:
         TOOL_ROOT / "config/work-package-prompt.md",
         TOOL_ROOT / "prompts/chatgpt-pro-create-work-packages.md",
         TOOL_ROOT / "pyproject.toml",
+        TOOL_ROOT / "uv.lock",
     ]
     assert all(path.is_file() for path in required)
 
@@ -54,3 +54,5 @@ def test_namespaced_readme_is_self_contained() -> None:
     assert "docs/source/README.md" in guide
     assert "docs/architecture/*.md" in guide
     assert "uv run --project .tools/work-package-orchestrator" in guide
+    assert "uv sync" in guide
+    assert "--locked" in guide

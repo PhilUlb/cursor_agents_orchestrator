@@ -92,39 +92,33 @@ def complete_payload() -> dict[str, str]:
         "AGENTS.md": (
             "# Project Agent Rules\n\nUse the documented source hierarchy, preserve "
             "stable interfaces, implement only the current package, and run every "
-            "declared verification command. "
-            * 4
+            "declared verification command. " * 4
         ),
         "docs/source/README.md": (
             "# Project Source Map\n\nApproved decisions govern architecture, normative "
             "specifications govern behavior, and tested current behavior governs "
-            "compatibility where not superseded. "
-            * 4
+            "compatibility where not superseded. " * 4
         ),
         "docs/architecture/decisions.md": (
             "# Architecture Decisions\n\nADR-001 defines the stable dependency "
             "direction, its rationale, consequences, rejected alternatives, and "
-            "affected packages. "
-            * 4
+            "affected packages. " * 4
         ),
         "docs/architecture/domain-model.md": (
             "# Domain Model\n\nCanonical concepts have explicit identities, ownership, "
             "relationships, lifecycle transitions, invariants, and compatibility "
-            "rules. "
-            * 4
+            "rules. " * 4
         ),
         "docs/architecture/target-architecture.md": (
             "# Target Architecture\n\nComponents have bounded responsibilities, "
             "explicit interfaces, one dependency direction, state ownership, and "
-            "trust boundaries. "
-            * 4
+            "trust boundaries. " * 4
         ),
         "docs/work-packages/README.md": (
             "# Project Work Packages\n\nThe manifest orders small independently "
             "testable "
             "increments. Each package carries exact contracts, tests, commands, and a "
-            "completion report. "
-            * 4
+            "completion report. " * 4
         ),
         "docs/work-packages/manifest.yaml": (
             "version: 1\n"
@@ -217,14 +211,14 @@ def test_root_import_applies_valid_bundle_and_deletes_zip(
 
     assert result == 0
     assert not bundle.exists()
-    assert (repo / "AGENTS.md").read_text(encoding="utf-8").startswith(
-        "# Project Agent Rules"
+    assert (
+        (repo / "AGENTS.md")
+        .read_text(encoding="utf-8")
+        .startswith("# Project Agent Rules")
     )
     assert not (repo / "docs/work-packages/WP-001-example.md").exists()
     assert (repo / "docs/work-packages/WP-001-foundation.md").is_file()
-    assert not (
-        repo / "project_orchestrator_bundle.validation-errors.txt"
-    ).exists()
+    assert not (repo / "project_orchestrator_bundle.validation-errors.txt").exists()
 
 
 def test_root_import_applies_unzipped_bundle_and_ignores_os_artifacts(
@@ -244,8 +238,10 @@ def test_root_import_applies_unzipped_bundle_and_ignores_os_artifacts(
 
     assert result == 0
     assert not bundle.exists()
-    assert (repo / "AGENTS.md").read_text(encoding="utf-8").startswith(
-        "# Project Agent Rules"
+    assert (
+        (repo / "AGENTS.md")
+        .read_text(encoding="utf-8")
+        .startswith("# Project Agent Rules")
     )
     assert not (repo / "docs/work-packages/WP-001-example.md").exists()
     assert (repo / "docs/work-packages/WP-001-foundation.md").is_file()
@@ -295,8 +291,10 @@ def test_default_bundle_resolution_prefers_zip_over_directory(
     assert result == 0
     assert not zip_bundle.exists()
     assert directory_bundle.is_dir()
-    assert (repo / "AGENTS.md").read_text(encoding="utf-8").startswith(
-        "# Project Agent Rules"
+    assert (
+        (repo / "AGENTS.md")
+        .read_text(encoding="utf-8")
+        .startswith("# Project Agent Rules")
     )
 
 
@@ -548,4 +546,3 @@ def test_keep_zip_option_preserves_successful_directory_input(
     assert result == 0
     assert bundle.is_dir()
     assert (repo / "docs/work-packages/WP-001-foundation.md").is_file()
-

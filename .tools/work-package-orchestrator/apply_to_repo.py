@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-
 PAYLOAD_PATHS: tuple[Path, ...] = (
     Path(".tools"),
     Path(".agent-state"),
@@ -42,7 +41,6 @@ IGNORED_NAMES: frozenset[str] = frozenset(
         ".venv",
         "__MACOSX",
         "__pycache__",
-        "uv.lock",
     }
 )
 
@@ -453,16 +451,8 @@ def count_source_files(source_path: Path) -> int:
     count = 0
     for directory, names, files in os.walk(source_path, followlinks=False):
         relative_directory = Path(directory).relative_to(source_path)
-        names[:] = [
-            name
-            for name in names
-            if not is_ignored(relative_directory / name)
-        ]
-        count += sum(
-            1
-            for name in files
-            if not is_ignored(relative_directory / name)
-        )
+        names[:] = [name for name in names if not is_ignored(relative_directory / name)]
+        count += sum(1 for name in files if not is_ignored(relative_directory / name))
     return count
 
 
@@ -604,23 +594,23 @@ def copy_path_exclusive(source: Path, target: Path) -> None:
             )
         except FileExistsError as error:
             raise InstallerError(
-                "Target changed after the dry run; refusing to overwrite: "
-                f"{target}"
+                f"Target changed after the dry run; refusing to overwrite: {target}"
             ) from error
         return
 
     if source.is_file():
         created = False
         try:
-            with source.open("rb") as source_handle:
-                with target.open("xb") as target_handle:
-                    created = True
-                    shutil.copyfileobj(source_handle, target_handle)
+            with (
+                source.open("rb") as source_handle,
+                target.open("xb") as target_handle,
+            ):
+                created = True
+                shutil.copyfileobj(source_handle, target_handle)
             shutil.copystat(source, target, follow_symlinks=False)
         except FileExistsError as error:
             raise InstallerError(
-                "Target changed after the dry run; refusing to overwrite: "
-                f"{target}"
+                f"Target changed after the dry run; refusing to overwrite: {target}"
             ) from error
         except Exception:
             if created:
@@ -636,8 +626,7 @@ def copy_path_exclusive(source: Path, target: Path) -> None:
         target.mkdir(parents=False, exist_ok=False)
     except FileExistsError as error:
         raise InstallerError(
-            "Target changed after the dry run; refusing to overwrite: "
-            f"{target}"
+            f"Target changed after the dry run; refusing to overwrite: {target}"
         ) from error
 
     try:

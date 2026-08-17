@@ -246,8 +246,11 @@ python3 .tools/work-package-orchestrator/apply_to_repo.py \
   --allow-non-git
 ```
 
-Generated caches, `.venv`, `uv.lock`, `.DS_Store`, `__MACOSX`, and Python bytecode are
-never propagated from the skeleton into a target repository by the installer.
+Generated caches, `.venv`, `.DS_Store`, `__MACOSX`, and Python bytecode are never
+propagated from the skeleton into a target repository by the installer. The namespaced
+lockfile `.tools/work-package-orchestrator/uv.lock` is part of the orchestrator payload
+and is copied with that component. A target application's own root `uv.lock` is not in
+the payload and is never overwritten.
 
 # 4. Which project files are deliberately not taken over?
 
@@ -335,23 +338,32 @@ Then from the repository root:
 uv sync \
   --project .tools/work-package-orchestrator \
   --python 3.12 \
-  --dev
+  --dev \
+  --locked
 ```
 
 This creates exclusively under the tool namespace:
 
 ```text
 .tools/work-package-orchestrator/.venv/
+```
+
+The namespaced lockfile is already part of the tooling:
+
+```text
 .tools/work-package-orchestrator/uv.lock
 ```
 
-The skeleton deliberately ships no third-party-generated lockfile. The first `uv sync`
-produces a lockfile against the package indexes configured on your machine. Review it and
-commit it if needed for reproducible orchestrator runs.
+`--locked` installs that exact resolution and exits if `pyproject.toml` and the lockfile
+disagree. It does not rewrite the lockfile. Check consistency without installing:
+
+```bash
+uv lock --check --project .tools/work-package-orchestrator
+```
 
 A virtual environment does not need to be created or activated manually. As long as
-commands are run via `uv run --project .tools/work-package-orchestrator ...`, `uv`
-selects and syncs the namespaced environment automatically.
+commands are run via `uv run --project .tools/work-package-orchestrator --frozen --no-sync ...`,
+`uv` uses the namespaced environment without changing the lockfile or the `.venv`.
 
 Official documentation:
 
@@ -994,7 +1006,7 @@ failed dependency remain blocked.
 [ ] Existing repository changes secured
 [ ] uv installed
 [ ] Python 3.12 available via uv
-[ ] Namespaced orchestrator environment created with uv sync
+[ ] Namespaced orchestrator environment created with `uv sync --locked`
 [ ] Cursor CLI installed
 [ ] agent --version works
 [ ] agent login and agent status successful

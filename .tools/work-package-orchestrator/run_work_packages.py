@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run repository work packages with one fresh Cursor CLI process per package."""
+"""Run repository work packages through Cursor CLI or Codex CLI.
+
+One fresh non-interactive agent process is started per work package. Manifest handling,
+completion reports, state, deterministic verification, and the repository-global harness
+are provider-neutral; only process invocation is provider-specific.
+"""
 
 from __future__ import annotations
 
@@ -17,13 +22,19 @@ from typing import Any, cast
 
 import yaml
 
-
 TOOL_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = TOOL_ROOT.parent.parent
 DEFAULT_MANIFEST = REPO_ROOT / "docs/work-packages/manifest.yaml"
 DEFAULT_CONFIG = TOOL_ROOT / "config/orchestrator.json"
 STATE_PATH = REPO_ROOT / ".agent-state/status.json"
 REPORTS_DIR = REPO_ROOT / ".agent-state/reports"
+DEFAULT_HARNESS_COMMAND = (
+    "python3",
+    ".tools/agent-harness/harness.py",
+    "check",
+    "--json",
+)
+SUPPORTED_PROVIDERS = frozenset({"cursor", "codex"})
 WORK_PACKAGE_ID_PATTERN = re.compile(r"^WP-\d{3,}$")
 METADATA_PATTERN = re.compile(
     r"^## Metadata\s*```ya?ml\s*(?P<yaml>.*?)\s*```",
@@ -60,9 +71,10 @@ class WorkPackage:
 
 @dataclass(frozen=True, slots=True)
 class OrchestratorConfig:
-    """Runtime configuration for Cursor CLI and deterministic verification."""
+    """Provider-neutral agent invocation and deterministic verification config."""
 
-    cursor_command: tuple[str, ...]
+    provider: str
+    agent_command: tuple[str, ...]
     prompt_via_stdin: bool
     timeout_seconds: int
     verification_timeout_seconds: int
@@ -72,6 +84,15 @@ class OrchestratorConfig:
     environment: dict[str, str]
     prompt_template: Path
     verification_shell: tuple[str, ...]
+    global_gate_enabled: bool
+    global_gate_command: tuple[str, ...]
+    global_gate_timeout_seconds: int
+    loaded_legacy_cursor_config: bool = False
+
+    @property
+    def cursor_command(self) -> tuple[str, ...]:
+        """Compatibility alias retained for existing callers and tests."""
+        return self.agent_command
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,26 +108,40 @@ class VerificationResult:
     error: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class GlobalGateResult:
+    """Result of the independently re-run repository-global harness gate."""
+
+    status: str
+    returncode: int | None
+    duration_seconds: float
+    stdout: str
+    stderr: str
+    log_path: str | None = None
+    error: str | None = None
+
+    @property
+    def passed(self) -> bool:
+        """Return whether the gate passed or was deliberately disabled."""
+        return self.status in {"passed", "disabled"}
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description="Run work packages with one fresh Cursor CLI process per package."
+        description=(
+            "Run work packages with one fresh Cursor or Codex CLI process per package."
+        )
     )
     parser.add_argument(
         "--execute",
         action="store_true",
-        help=(
-            "Actually invoke Cursor CLI; without this flag the command is a prompt "
-            "dry run."
-        ),
+        help="Invoke the configured agent; otherwise perform a prompt dry run.",
     )
     parser.add_argument(
         "--validate-only",
         action="store_true",
-        help=(
-            "Validate configuration and work-package contracts without printing "
-            "prompts."
-        ),
+        help="Validate configuration and work-package contracts without prompts.",
     )
     parser.add_argument("--only", help="Run or display only this work package ID.")
     parser.add_argument(
@@ -123,16 +158,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--manifest",
         type=Path,
         default=DEFAULT_MANIFEST,
-        help=(
-            "Path to the manifest YAML; relative paths resolve from the current "
-            "shell."
-        ),
+        help="Manifest YAML path; relative paths resolve from the current shell.",
     )
     parser.add_argument(
         "--config",
         type=Path,
         default=DEFAULT_CONFIG,
-        help="Path to the orchestrator JSON config.",
+        help="Orchestrator JSON configuration path.",
     )
     return parser.parse_args(argv)
 
@@ -180,8 +212,10 @@ def require_string_sequence(
 ) -> tuple[str, ...]:
     """Read a non-empty list of non-empty strings."""
     value = data.get(key, default)
-    if not isinstance(value, list) or not value or not all(
-        isinstance(item, str) and item for item in value
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(item, str) and item for item in value)
     ):
         raise OrchestratorError(f"config.{key} must be a non-empty string list.")
     return tuple(cast(list[str], value))
@@ -198,10 +232,56 @@ def resolve_tool_path(raw_path: str) -> Path:
     return resolved
 
 
+def _load_agent_config(data: dict[str, Any]) -> tuple[str, tuple[str, ...], bool, bool]:
+    raw_agent = data.get("agent")
+    if raw_agent is None:
+        # v1 compatibility: existing overlays keep running without migration.
+        command = require_string_sequence(data, "cursor_command")
+        return (
+            "cursor",
+            command,
+            require_boolean(data, "prompt_via_stdin", False),
+            True,
+        )
+    if not isinstance(raw_agent, dict):
+        raise OrchestratorError("config.agent must be an object.")
+    agent = cast(dict[str, Any], raw_agent)
+    provider = agent.get("provider")
+    if not isinstance(provider, str) or provider not in SUPPORTED_PROVIDERS:
+        raise OrchestratorError(
+            "config.agent.provider must be either 'cursor' or 'codex'."
+        )
+    command = require_string_sequence(agent, "command")
+    prompt_via_stdin = require_boolean(
+        agent,
+        "prompt_via_stdin",
+        provider == "codex",
+    )
+    return provider, command, prompt_via_stdin, False
+
+
+def _load_global_gate_config(
+    data: dict[str, Any],
+) -> tuple[bool, tuple[str, ...], int]:
+    raw_gate = data.get("global_gate", {})
+    if not isinstance(raw_gate, dict):
+        raise OrchestratorError("config.global_gate must be an object.")
+    gate = cast(dict[str, Any], raw_gate)
+    default_enabled = (REPO_ROOT / ".tools/agent-harness/harness.py").is_file()
+    enabled = require_boolean(gate, "enabled", default_enabled)
+    command = require_string_sequence(
+        gate,
+        "command",
+        list(DEFAULT_HARNESS_COMMAND),
+    )
+    timeout = require_positive_integer(gate, "timeout_seconds", 1800)
+    return enabled, command, timeout
+
+
 def load_config(path: Path) -> OrchestratorConfig:
-    """Load and validate the orchestrator configuration."""
+    """Load v2 config while retaining read compatibility with Cursor-only v1."""
     data = load_json(path)
-    command = require_string_sequence(data, "cursor_command")
+    provider, command, prompt_via_stdin, legacy = _load_agent_config(data)
 
     prompt_template_raw = data.get("prompt_template", "config/work-package-prompt.md")
     if not isinstance(prompt_template_raw, str) or not prompt_template_raw:
@@ -217,35 +297,25 @@ def load_config(path: Path) -> OrchestratorConfig:
     ):
         raise OrchestratorError("config.environment must be a string-to-string object.")
     environment = cast(dict[str, str], raw_environment)
-    shell = require_string_sequence(
-        data,
-        "verification_shell",
-        ["bash", "-lc"],
-    )
+    shell = require_string_sequence(data, "verification_shell", ["bash", "-lc"])
 
-    require_completion_report = require_boolean(
-        data,
-        "require_completion_report",
-        True,
-    )
+    require_completion_report = require_boolean(data, "require_completion_report", True)
     require_reported_verification = require_boolean(
-        data,
-        "require_reported_verification",
-        True,
+        data, "require_reported_verification", True
     )
     if require_reported_verification and not require_completion_report:
         raise OrchestratorError(
             "config.require_reported_verification requires a completion report."
         )
+    gate_enabled, gate_command, gate_timeout = _load_global_gate_config(data)
 
     return OrchestratorConfig(
-        cursor_command=command,
-        prompt_via_stdin=require_boolean(data, "prompt_via_stdin", False),
+        provider=provider,
+        agent_command=command,
+        prompt_via_stdin=prompt_via_stdin,
         timeout_seconds=require_positive_integer(data, "timeout_seconds", 7200),
         verification_timeout_seconds=require_positive_integer(
-            data,
-            "verification_timeout_seconds",
-            1800,
+            data, "verification_timeout_seconds", 1800
         ),
         require_completion_report=require_completion_report,
         require_reported_verification=require_reported_verification,
@@ -253,6 +323,10 @@ def load_config(path: Path) -> OrchestratorConfig:
         environment=environment,
         prompt_template=prompt_template,
         verification_shell=shell,
+        global_gate_enabled=gate_enabled,
+        global_gate_command=gate_command,
+        global_gate_timeout_seconds=gate_timeout,
+        loaded_legacy_cursor_config=legacy,
     )
 
 
@@ -332,8 +406,7 @@ def load_work_packages(path: Path) -> list[WorkPackage]:
         identifier = str(raw.get("id", "")).strip()
         if not WORK_PACKAGE_ID_PATTERN.fullmatch(identifier):
             raise OrchestratorError(
-                f"Invalid work package id {identifier!r}; expected WP-NNN or "
-                "higher width."
+                f"Invalid work package id {identifier!r}; expected WP-NNN or wider."
             )
         if identifier in seen:
             raise OrchestratorError(f"Duplicate work package id: {identifier}")
@@ -354,11 +427,9 @@ def load_work_packages(path: Path) -> list[WorkPackage]:
                 f"{identifier}.file must be below docs/work-packages/."
             )
         package_file = (REPO_ROOT / relative_file).resolve()
-        work_package_root = (REPO_ROOT / "docs/work-packages").resolve()
-        if not package_file.is_relative_to(work_package_root):
-            raise OrchestratorError(
-                f"{identifier}.file escapes docs/work-packages/."
-            )
+        package_root = (REPO_ROOT / "docs/work-packages").resolve()
+        if not package_file.is_relative_to(package_root):
+            raise OrchestratorError(f"{identifier}.file escapes docs/work-packages/.")
         if not package_file.is_file():
             raise OrchestratorError(
                 f"Work package {identifier} references missing file: {relative_file}"
@@ -382,8 +453,12 @@ def load_work_packages(path: Path) -> list[WorkPackage]:
             )
 
         commands = raw.get("verification_commands", [])
-        if not isinstance(commands, list) or not commands or not all(
-            isinstance(command, str) and command.strip() for command in commands
+        if (
+            not isinstance(commands, list)
+            or not commands
+            or not all(
+                isinstance(command, str) and command.strip() for command in commands
+            )
         ):
             raise OrchestratorError(
                 f"{identifier}.verification_commands must be a non-empty string list."
@@ -408,7 +483,6 @@ def load_work_packages(path: Path) -> list[WorkPackage]:
         validate_markdown_contract(package)
         packages.append(package)
         seen.add(identifier)
-
     return packages
 
 
@@ -431,29 +505,24 @@ def save_state(state: dict[str, Any]) -> None:
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporary = STATE_PATH.with_suffix(".tmp")
     temporary.write_text(
-        json.dumps(state, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+        json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     temporary.replace(STATE_PATH)
 
 
 def is_completed(identifier: str, state: dict[str, Any]) -> bool:
-    """Return whether a work package is marked completed."""
+    """Return whether a package is marked completed."""
     raw_packages = state.get("work_packages", {})
     if not isinstance(raw_packages, dict):
         return False
     package_state = raw_packages.get(identifier, {})
     return (
-        isinstance(package_state, dict)
-        and package_state.get("status") == "completed"
+        isinstance(package_state, dict) and package_state.get("status") == "completed"
     )
 
 
 def update_state(
-    state: dict[str, Any],
-    identifier: str,
-    status: str,
-    **details: Any,
+    state: dict[str, Any], identifier: str, status: str, **details: Any
 ) -> None:
     """Update and atomically persist one package status."""
     packages = state.setdefault("work_packages", {})
@@ -469,21 +538,18 @@ def build_prompt(package: WorkPackage, config: OrchestratorConfig) -> str:
     commands = "\n".join(
         f"   - `{command}`" for command in package.verification_commands
     )
-    if not commands:
-        commands = "   - No commands declared; the work package must justify this."
-
     try:
         relative_file = package.file.relative_to(REPO_ROOT).as_posix()
     except ValueError as error:
         raise OrchestratorError(
             f"Work package is outside repository root: {package.file}"
         ) from error
-
     try:
         return template.format(
             work_package_file=relative_file,
             work_package_id=package.identifier,
             verification_commands=commands,
+            agent_provider=config.provider,
         )
     except KeyError as error:
         raise OrchestratorError(
@@ -492,10 +558,7 @@ def build_prompt(package: WorkPackage, config: OrchestratorConfig) -> str:
 
 
 def select_packages(
-    packages: list[WorkPackage],
-    *,
-    only: str | None,
-    from_id: str | None,
+    packages: list[WorkPackage], *, only: str | None, from_id: str | None
 ) -> list[WorkPackage]:
     """Select a singular or contiguous package set."""
     if only and from_id:
@@ -513,19 +576,19 @@ def select_packages(
 
 
 def run_agent(
-    prompt: str,
-    config: OrchestratorConfig,
+    prompt: str, config: OrchestratorConfig
 ) -> subprocess.CompletedProcess[str]:
-    """Invoke one fresh Cursor CLI process in the target repository root."""
+    """Invoke one fresh provider process in autonomous harness mode."""
     environment = os.environ.copy()
     environment.update(config.environment)
+    environment["AGENT_HARNESS_MODE"] = "autonomous"
+    environment["AGENT_HARNESS_PROVIDER"] = config.provider
     if config.prompt_via_stdin:
-        command = list(config.cursor_command)
+        command = list(config.agent_command)
         stdin = prompt
     else:
-        command = [*config.cursor_command, prompt]
+        command = [*config.agent_command, prompt]
         stdin = None
-
     return subprocess.run(
         command,
         cwd=REPO_ROOT,
@@ -538,10 +601,9 @@ def run_agent(
 
 
 def validate_completion_report(
-    package: WorkPackage,
-    config: OrchestratorConfig,
+    package: WorkPackage, config: OrchestratorConfig
 ) -> dict[str, Any]:
-    """Validate the completion-report schema and reported verification results."""
+    """Validate completion-report schema and reported verification results."""
     report_path = REPORTS_DIR / f"{package.identifier}.json"
     report = load_json(report_path)
     missing_fields = sorted(REQUIRED_REPORT_FIELDS.difference(report))
@@ -557,7 +619,6 @@ def validate_completion_report(
         raise OrchestratorError(
             f"Completion report does not declare completed status: {report_path}"
         )
-
     if not isinstance(report.get("summary"), str):
         raise OrchestratorError(
             f"Completion report summary must be a string: {report_path}"
@@ -595,24 +656,22 @@ def validate_completion_report(
         ]
         if missing_or_failed:
             raise OrchestratorError(
-                f"Completion report does not mark all required commands passed for "
+                "Completion report does not mark all required commands passed for "
                 f"{package.identifier}: {missing_or_failed}"
             )
     return report
 
 
 def run_verification_command(
-    command: str,
-    config: OrchestratorConfig,
+    command: str, config: OrchestratorConfig
 ) -> VerificationResult:
-    """Run one deterministic verification command independently of the agent."""
+    """Run one deterministic package verification independently of the agent."""
     started = time.monotonic()
-    shell_command = [*config.verification_shell, command]
     try:
         environment = os.environ.copy()
         environment.update(config.environment)
         result = subprocess.run(
-            shell_command,
+            [*config.verification_shell, command],
             cwd=REPO_ROOT,
             env=environment,
             capture_output=True,
@@ -620,50 +679,43 @@ def run_verification_command(
             check=False,
             timeout=config.verification_timeout_seconds,
         )
-        duration = time.monotonic() - started
-        status = "passed" if result.returncode == 0 else "failed"
         return VerificationResult(
             command=command,
-            status=status,
+            status="passed" if result.returncode == 0 else "failed",
             returncode=result.returncode,
-            duration_seconds=round(duration, 3),
+            duration_seconds=round(time.monotonic() - started, 3),
             stdout=result.stdout,
             stderr=result.stderr,
         )
     except subprocess.TimeoutExpired as error:
-        duration = time.monotonic() - started
-        stdout = error.stdout if isinstance(error.stdout, str) else ""
-        stderr = error.stderr if isinstance(error.stderr, str) else ""
         return VerificationResult(
             command=command,
             status="failed",
             returncode=None,
-            duration_seconds=round(duration, 3),
-            stdout=stdout,
-            stderr=stderr,
+            duration_seconds=round(time.monotonic() - started, 3),
+            stdout=error.stdout if isinstance(error.stdout, str) else "",
+            stderr=error.stderr if isinstance(error.stderr, str) else "",
             error=(
                 "Verification timed out after "
                 f"{config.verification_timeout_seconds} seconds."
             ),
         )
     except FileNotFoundError as error:
-        duration = time.monotonic() - started
         return VerificationResult(
             command=command,
             status="failed",
             returncode=None,
-            duration_seconds=round(duration, 3),
+            duration_seconds=round(time.monotonic() - started, 3),
             stdout="",
             stderr="",
             error=f"Verification shell executable not found: {error.filename}",
         )
     except OSError as error:
-        duration = time.monotonic() - started
         return VerificationResult(
             command=command,
             status="failed",
             returncode=None,
-            duration_seconds=round(duration, 3),
+            duration_seconds=round(time.monotonic() - started, 3),
             stdout="",
             stderr="",
             error=f"Verification command could not be started: {error}",
@@ -687,10 +739,9 @@ def print_verification_result(result: VerificationResult) -> None:
 
 
 def run_verifications(
-    package: WorkPackage,
-    config: OrchestratorConfig,
+    package: WorkPackage, config: OrchestratorConfig
 ) -> list[VerificationResult]:
-    """Run all manifest commands and stop after the first failure."""
+    """Run all package verification commands and stop after first failure."""
     results: list[VerificationResult] = []
     for command in package.verification_commands:
         result = run_verification_command(command, config)
@@ -701,6 +752,95 @@ def run_verifications(
     return results
 
 
+def run_global_gate(config: OrchestratorConfig) -> GlobalGateResult:
+    """Re-run the shared quality gate outside the agent process."""
+    if not config.global_gate_enabled:
+        return GlobalGateResult(
+            status="disabled",
+            returncode=0,
+            duration_seconds=0.0,
+            stdout="",
+            stderr="",
+        )
+    started = time.monotonic()
+    environment = os.environ.copy()
+    environment.update(config.environment)
+    environment["AGENT_HARNESS_MODE"] = "autonomous"
+    try:
+        result = subprocess.run(
+            list(config.global_gate_command),
+            cwd=REPO_ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=config.global_gate_timeout_seconds,
+        )
+        status = "passed" if result.returncode == 0 else "failed"
+        log_path: str | None = None
+        if result.stdout.strip():
+            try:
+                payload: object = json.loads(result.stdout)
+                if isinstance(payload, dict):
+                    raw_status = payload.get("status")
+                    if isinstance(raw_status, str):
+                        status = raw_status
+                    raw_log_path = payload.get("log_path")
+                    if isinstance(raw_log_path, str):
+                        log_path = raw_log_path
+            except json.JSONDecodeError:
+                pass
+        return GlobalGateResult(
+            status=status,
+            returncode=result.returncode,
+            duration_seconds=round(time.monotonic() - started, 3),
+            stdout=result.stdout,
+            stderr=result.stderr,
+            log_path=log_path,
+        )
+    except subprocess.TimeoutExpired as error:
+        return GlobalGateResult(
+            status="failed",
+            returncode=None,
+            duration_seconds=round(time.monotonic() - started, 3),
+            stdout=error.stdout if isinstance(error.stdout, str) else "",
+            stderr=error.stderr if isinstance(error.stderr, str) else "",
+            error=(
+                "Global quality gate timed out after "
+                f"{config.global_gate_timeout_seconds} seconds."
+            ),
+        )
+    except FileNotFoundError as error:
+        return GlobalGateResult(
+            status="failed",
+            returncode=None,
+            duration_seconds=round(time.monotonic() - started, 3),
+            stdout="",
+            stderr="",
+            error=f"Global quality gate executable not found: {error.filename}",
+        )
+    except OSError as error:
+        return GlobalGateResult(
+            status="failed",
+            returncode=None,
+            duration_seconds=round(time.monotonic() - started, 3),
+            stdout="",
+            stderr="",
+            error=f"Global quality gate could not be started: {error}",
+        )
+
+
+def print_global_gate_result(result: GlobalGateResult) -> None:
+    """Print global gate result without duplicating full machine JSON."""
+    print(f"GLOBAL GATE {result.status.upper()} ({result.duration_seconds:.3f}s)")
+    if result.error:
+        print(f"--- error ---\n{result.error}", file=sys.stderr)
+    if result.stderr.strip():
+        print(result.stderr.rstrip(), file=sys.stderr)
+    if result.log_path:
+        print(f"Global gate log: {result.log_path}")
+
+
 def handle_package_failure(
     *,
     package: WorkPackage,
@@ -709,7 +849,7 @@ def handle_package_failure(
     reason: str,
     details: dict[str, Any] | None = None,
 ) -> None:
-    """Persist a failed state and either raise or emit a warning."""
+    """Persist failed state and either raise or warn."""
     update_state(
         state,
         package.identifier,
@@ -729,7 +869,7 @@ def execute_package(
     config: OrchestratorConfig,
     state: dict[str, Any],
 ) -> bool:
-    """Execute one Cursor run, validate its report, and rerun verification commands."""
+    """Execute one agent run, validate report, and independently verify it."""
     report_path = REPORTS_DIR / f"{package.identifier}.json"
     if os.path.lexists(report_path):
         if report_path.is_symlink() or not report_path.is_file():
@@ -738,7 +878,7 @@ def execute_package(
             )
         report_path.unlink()
 
-    update_state(state, package.identifier, "running")
+    update_state(state, package.identifier, "running", provider=config.provider)
     try:
         agent_result = run_agent(prompt, config)
     except subprocess.TimeoutExpired as error:
@@ -746,7 +886,7 @@ def execute_package(
             package=package,
             state=state,
             config=config,
-            reason=f"Cursor CLI timed out after {error.timeout} seconds.",
+            reason=(f"{config.provider} CLI timed out after {error.timeout} seconds."),
         )
         return False
     except FileNotFoundError as error:
@@ -755,8 +895,8 @@ def execute_package(
             state=state,
             config=config,
             reason=(
-                "Cursor CLI executable not found. Install it and verify "
-                "`agent --version`."
+                f"{config.provider} CLI executable not found. Verify installation "
+                "and authentication before using --execute."
             ),
             details={"executable": error.filename},
         )
@@ -766,7 +906,7 @@ def execute_package(
             package=package,
             state=state,
             config=config,
-            reason=f"Cursor CLI could not be started: {error}",
+            reason=f"{config.provider} CLI could not be started: {error}",
         )
         return False
 
@@ -775,7 +915,7 @@ def execute_package(
             package=package,
             state=state,
             config=config,
-            reason=f"Cursor CLI returned {agent_result.returncode}.",
+            reason=f"{config.provider} CLI returned {agent_result.returncode}.",
             details={"returncode": agent_result.returncode},
         )
         return False
@@ -806,11 +946,25 @@ def execute_package(
         )
         return False
 
+    global_gate = run_global_gate(config)
+    print_global_gate_result(global_gate)
+    if not global_gate.passed:
+        handle_package_failure(
+            package=package,
+            state=state,
+            config=config,
+            reason="Independent repository-global quality gate failed.",
+            details={"global_gate": asdict(global_gate)},
+        )
+        return False
+
     update_state(
         state,
         package.identifier,
         "completed",
+        provider=config.provider,
         verification=[asdict(result) for result in verification_results],
+        global_gate=asdict(global_gate),
     )
     print(f"COMPLETED {package.identifier}")
     return True
@@ -821,6 +975,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         config = load_config(args.config.expanduser().resolve())
+        if config.loaded_legacy_cursor_config:
+            print(
+                "WARNING: legacy cursor_command config detected; migrate to the v2 "
+                "agent object when convenient.",
+                file=sys.stderr,
+            )
         packages = load_work_packages(args.manifest.expanduser().resolve())
         selected = select_packages(packages, only=args.only, from_id=args.from_id)
         state = load_state()
@@ -831,8 +991,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"Validated {len(packages)} work package(s); {enabled_count} enabled."
             )
             print(f"Repository root: {REPO_ROOT}")
-            print(f"Cursor command: {list(config.cursor_command)}")
+            print(f"Agent provider: {config.provider}")
+            print(f"Agent command: {list(config.agent_command)}")
             print(f"Verification shell: {list(config.verification_shell)}")
+            print(
+                "Global gate: "
+                + ("enabled" if config.global_gate_enabled else "disabled")
+            )
             print("Manifest and Markdown package contracts are consistent.")
             return 0
 
@@ -866,13 +1031,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not args.execute:
                 print(prompt)
                 continue
-
             execute_package(package, prompt, config, state)
 
         if not any_selected:
             print("No enabled, incomplete work packages selected.")
         elif not args.execute:
-            print("\nDry-run only. Add --execute to invoke Cursor CLI.")
+            print(f"\nDry-run only. Add --execute to invoke {config.provider} CLI.")
         return 0
     except (
         OSError,

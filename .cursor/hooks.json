@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "python3 .tools/agent-harness/harness.py hook --platform cursor --event before-shell-execution",
+        "timeout": 30,
+        "failClosed": true
+      }
+    ],
+    "stop": [
+      {
+        "command": "python3 .tools/agent-harness/harness.py hook --platform cursor --event stop",
+        "timeout": 1800,
+        "loop_limit": null
+      }
+    ]
+  }
+}

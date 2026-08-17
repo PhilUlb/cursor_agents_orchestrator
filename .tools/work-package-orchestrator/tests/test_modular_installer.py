@@ -1,0 +1,280 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+INSTALLER_PATH = REPO_ROOT / "install_agent_tooling.py"
+
+
+def load_installer() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "modular_installer_under_test", INSTALLER_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_component_parser_is_explicit_and_strict() -> None:
+    installer = load_installer()
+
+    assert installer.parse_components("harness") == frozenset({"harness"})
+    assert installer.parse_components("harness,orchestrator") == frozenset(
+        {"harness", "orchestrator"}
+    )
+
+
+def test_harness_only_codex_install_materializes_no_cursor_root(tmp_path: Path) -> None:
+    installer = load_installer()
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".git").mkdir()
+    roots = installer.copy_roots_for(REPO_ROOT, frozenset({"harness"}))
+
+    installer.apply_installation(
+        source_root=REPO_ROOT,
+        target_root=target,
+        roots=roots,
+        decisions={},
+        platform="codex",
+        components=frozenset({"harness"}),
+        profile="python",
+        repair_rounds=2,
+    )
+
+    assert (target / ".codex/hooks.json").is_file()
+    assert (target / ".codex/rules/git.rules").is_file()
+    assert not (target / ".cursor").exists()
+    assert (target / "docs/guides/agent-harness-existing-repository.md").is_file()
+    config = json.loads(
+        (target / ".tools/agent-harness/config/harness.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert config["repair"]["max_rounds"] == 2
+    assert config["quality_gate"]["commands"][0].startswith(
+        "uv run --frozen --no-sync ruff"
+    )
+    assert not (target / ".tools/work-package-orchestrator").exists()
+    agents = (target / "AGENTS.md").read_text(encoding="utf-8")
+    assert agents.count(installer.AGENTS_BEGIN) == 1
+
+
+def test_hook_merge_preserves_existing_handlers() -> None:
+    installer = load_installer()
+    existing = {
+        "version": 1,
+        "hooks": {"stop": [{"command": "./existing.sh"}]},
+    }
+    addition = {
+        "version": 1,
+        "hooks": {"stop": [{"command": "./harness.sh"}]},
+    }
+
+    merged = installer.merge_hooks(existing, addition)
+    merged_again = installer.merge_hooks(merged, addition)
+
+    assert merged_again["hooks"]["stop"] == [
+        {"command": "./existing.sh"},
+        {"command": "./harness.sh"},
+    ]
+
+
+def test_python_profile_always_contains_ruff_and_mypy(tmp_path: Path) -> None:
+    installer = load_installer()
+    (tmp_path / "src").mkdir()
+
+    commands = installer.python_profile_commands(tmp_path)
+
+    assert any("ruff format --check" in command for command in commands)
+    assert any("ruff check" in command for command in commands)
+    assert any("mypy src" in command for command in commands)
+
+
+def build_minimal_orchestrator_distribution(source: Path) -> None:
+    """Create the exact source roots needed by an orchestrator-only install."""
+    source_tool = source / ".tools/work-package-orchestrator"
+    source_tool.parent.mkdir(parents=True)
+    import shutil
+
+    shutil.copytree(REPO_ROOT / ".tools/work-package-orchestrator", source_tool)
+    (source / ".agent-state/reports").mkdir(parents=True)
+    (source / ".agent-state/.gitignore").write_text(
+        "status.json\nreports/*.json\n!reports/.gitkeep\n",
+        encoding="utf-8",
+    )
+    for relative in ("docs/source", "docs/architecture", "docs/work-packages"):
+        directory = source / relative
+        directory.mkdir(parents=True)
+        (directory / "README.md").write_text("placeholder\n", encoding="utf-8")
+    (source / "docs/guides").mkdir(parents=True)
+    (source / "docs/guides/agent-harness-existing-repository.md").write_text(
+        "# Setup guide\n", encoding="utf-8"
+    )
+    (source / "import_chatgpt_bundle.py").write_text(
+        "#!/usr/bin/env python3\n", encoding="utf-8"
+    )
+    (source / "import_agent_bundle.py").write_text(
+        "#!/usr/bin/env python3\n", encoding="utf-8"
+    )
+
+
+def test_orchestrator_only_without_harness_disables_global_gate(
+    tmp_path: Path,
+) -> None:
+    installer = load_installer()
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    source.mkdir()
+    target.mkdir()
+    (target / ".git").mkdir()
+    build_minimal_orchestrator_distribution(source)
+    roots = installer.copy_roots_for(source, frozenset({"orchestrator"}))
+
+    installer.apply_installation(
+        source_root=source,
+        target_root=target,
+        roots=roots,
+        decisions={},
+        platform="codex",
+        components=frozenset({"orchestrator"}),
+        profile="generic",
+        repair_rounds=1,
+    )
+
+    config = json.loads(
+        (
+            target / ".tools/work-package-orchestrator/config/orchestrator.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert config["agent"]["provider"] == "codex"
+    assert config["global_gate"]["enabled"] is False
+    assert not (target / ".codex").exists()
+    assert (target / "import_agent_bundle.py").is_file()
+    assert (target / ".tools/work-package-orchestrator/uv.lock").is_file()
+    assert (target / "docs/guides/agent-harness-existing-repository.md").is_file()
+    agents = (target / "AGENTS.md").read_text(encoding="utf-8")
+    assert "deterministic quality gate" not in agents
+
+
+def test_apply_installation_rolls_back_every_managed_path_on_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    installer = load_installer()
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".git").mkdir()
+    (target / "AGENTS.md").write_text("original agents\n", encoding="utf-8")
+    (target / ".gitignore").write_text("original ignore\n", encoding="utf-8")
+    roots = installer.copy_roots_for(REPO_ROOT, frozenset({"harness"}))
+
+    def fail_platform(*args: object, **kwargs: object) -> None:
+        raise installer.InstallerError("simulated platform failure")
+
+    monkeypatch.setattr(installer, "materialize_platform", fail_platform)
+
+    with pytest.raises(installer.InstallerError, match="simulated platform failure"):
+        installer.apply_installation(
+            source_root=REPO_ROOT,
+            target_root=target,
+            roots=roots,
+            decisions={},
+            platform="codex",
+            components=frozenset({"harness"}),
+            profile="python",
+            repair_rounds=1,
+        )
+
+    assert not (target / ".tools/agent-harness").exists()
+    assert not (target / ".codex").exists()
+    assert (target / "AGENTS.md").read_text(encoding="utf-8") == "original agents\n"
+    assert (target / ".gitignore").read_text(encoding="utf-8") == "original ignore\n"
+
+
+def test_merge_missing_never_follows_existing_target_symlink(tmp_path: Path) -> None:
+    installer = load_installer()
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    outside = tmp_path / "outside"
+    (source / "nested").mkdir(parents=True)
+    (source / "nested/payload.txt").write_text("payload\n", encoding="utf-8")
+    target.mkdir()
+    outside.mkdir()
+    (target / "nested").symlink_to(outside, target_is_directory=True)
+
+    installer.merge_missing(source, target, frozenset())
+
+    assert not (outside / "payload.txt").exists()
+    assert (target / "nested").is_symlink()
+
+
+def test_hook_merge_replaces_older_managed_handler_without_touching_other_hooks() -> (
+    None
+):
+    installer = load_installer()
+    existing = {
+        "version": 1,
+        "hooks": {
+            "stop": [
+                {"command": "./unrelated.sh"},
+                {
+                    "command": (
+                        "python3 .tools/agent-harness/harness.py "
+                        "hook --platform cursor --event old-stop"
+                    )
+                },
+            ]
+        },
+    }
+    addition = {
+        "version": 1,
+        "hooks": {
+            "stop": [
+                {
+                    "command": (
+                        "python3 .tools/agent-harness/harness.py "
+                        "hook --platform cursor --event stop"
+                    )
+                }
+            ]
+        },
+    }
+
+    merged = installer.merge_hooks(existing, addition)
+
+    assert merged["hooks"]["stop"] == [
+        {"command": "./unrelated.sh"},
+        addition["hooks"]["stop"][0],
+    ]
+
+
+def test_validation_rejects_symlink_below_existing_platform_root(
+    tmp_path: Path,
+) -> None:
+    installer = load_installer()
+    target = tmp_path / "target"
+    outside = tmp_path / "outside"
+    target.mkdir()
+    outside.mkdir()
+    (target / ".git").mkdir()
+    (target / ".codex").mkdir()
+    (target / ".codex/rules").symlink_to(outside, target_is_directory=True)
+    roots = installer.copy_roots_for(REPO_ROOT, frozenset({"harness"}))
+
+    with pytest.raises(installer.InstallerError, match="symbolic-link component"):
+        installer.validate_managed_targets(
+            target,
+            roots,
+            platform="codex",
+            harness_available=True,
+            components=frozenset({"harness"}),
+        )

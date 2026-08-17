@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import ModuleType, TracebackType
-
+from typing import Self
 
 DEFAULT_BUNDLE_NAME = "project_orchestrator_bundle.zip"
 DEFAULT_BUNDLE_DIR_NAME = "project_orchestrator_bundle"
@@ -209,7 +209,7 @@ class DirectoryBundleArchive:
             raise KeyError(f"There is no item named {name!r} in the archive")
         return path.read_bytes()
 
-    def __enter__(self) -> DirectoryBundleArchive:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -310,7 +310,7 @@ def orchestrator_python(repo_root: Path) -> Path:
             "The namespaced orchestrator environment is not initialized; no .venv "
             "Python executable was found.",
             "From repository root run: uv sync --project "
-            ".tools/work-package-orchestrator --python 3.12 --dev",
+            ".tools/work-package-orchestrator --python 3.12 --dev --locked",
             second_pass_applicable=False,
         )
     )
@@ -349,7 +349,7 @@ def validate_orchestrator_environment(repo_root: Path) -> None:
                 "IMPORT-ENV-002",
                 "The orchestrator environment dependency check exceeded 30 seconds.",
                 "Recreate the isolated environment with: uv sync --project "
-                ".tools/work-package-orchestrator --python 3.12 --dev",
+                ".tools/work-package-orchestrator --python 3.12 --dev --locked",
                 second_pass_applicable=False,
             )
         ) from error
@@ -363,7 +363,8 @@ def validate_orchestrator_environment(repo_root: Path) -> None:
                 f"{detail or 'no diagnostic output'}",
                 "Delete .tools/work-package-orchestrator/.venv using your "
                 "platform's normal file-removal command, then run: uv sync "
-                "--project .tools/work-package-orchestrator --python 3.12 --dev",
+                "--project .tools/work-package-orchestrator --python 3.12 --dev "
+                "--locked",
                 second_pass_applicable=False,
             )
         )
@@ -442,8 +443,7 @@ def render_failure_report(
         "Repository changes may have been retained; inspect git diff before retrying."
         if failure.repository_changed
         else (
-            "No bundle changes were retained. The input "
-            f"{input_label} was not deleted."
+            f"No bundle changes were retained. The input {input_label} was not deleted."
         )
     )
     lines = [
@@ -468,19 +468,23 @@ def render_failure_report(
     if failure.second_pass_applicable:
         lines.extend(
             [
-                "Give ChatGPT Pro the rejected project_orchestrator_bundle.zip, this "
-                "report, and the same repository/project_context inputs. Instruct it "
-                "to correct only the bundle contract violations and return exactly "
-                "one replacement ZIP named project_orchestrator_bundle.zip. Do not "
-                "implement application code.",
+                (
+                    "Give ChatGPT Pro the rejected project_orchestrator_bundle.zip, this "
+                    "report, and the same repository/project_context inputs. Instruct it "
+                    "to correct only the bundle contract violations and return exactly "
+                    "one replacement ZIP named project_orchestrator_bundle.zip. Do not "
+                    "implement application code."
+                ),
                 "",
             ]
         )
     else:
         lines.extend(
             [
-                "Not applicable. This is a local repository, environment, invocation, "
-                "or cleanup problem; changing the ChatGPT Pro bundle will not fix it.",
+                (
+                    "Not applicable. This is a local repository, environment, invocation, "
+                    "or cleanup problem; changing the ChatGPT Pro bundle will not fix it."
+                ),
                 "",
             ]
         )
@@ -599,8 +603,7 @@ def execute_import(
             if dry_run:
                 print("\nComplete bundle validation succeeded.")
                 print(
-                    "Dry run complete. No files were changed; "
-                    f"{input_kind} retained."
+                    f"Dry run complete. No files were changed; {input_kind} retained."
                 )
                 return
 
@@ -732,7 +735,7 @@ def main(
         )
         print(f"Repair report written to: {report_path}", file=sys.stderr)
         return 1
-    except Exception as error:  # pragma: no cover - last-resort operator feedback
+    except Exception as error:  # noqa: BLE001  # pragma: no cover - last-resort
         failure = ImportFailure(
             "IMPORT-UNEXPECTED-001",
             f"Unexpected importer failure: {type(error).__name__}: {error}",
