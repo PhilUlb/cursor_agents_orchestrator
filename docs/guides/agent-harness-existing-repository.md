@@ -36,6 +36,101 @@ Example:
 
 Run all commands below from the distribution repository root.
 
+## Fresh repository bootstrap
+
+Distribution and target are separate sibling directories. The target must not live
+inside the distribution, and the distribution must not live inside the target.
+
+Example:
+
+```text
+~/github_repos/
+├── cursor_agents_orchestrator/
+└── new_project/
+```
+
+Initialize the target with `git init` for both documented providers. For Codex this is
+mandatory. For Cursor it keeps the same reproducible repository workflow. Do not run the
+installer against its own source repository. Do not migrate an existing Cursor repository
+in-place to Codex.
+
+For a truly empty target, use `--profile generic`.
+
+### Cursor
+
+```bash
+mkdir -p ../new_project
+git -C ../new_project init
+
+python3 install_agent_tooling.py ../new_project \
+  --platform cursor \
+  --components harness,orchestrator \
+  --profile generic \
+  --dry-run
+
+python3 install_agent_tooling.py ../new_project \
+  --platform cursor \
+  --components harness,orchestrator \
+  --profile generic \
+  --on-conflict merge
+```
+
+### Codex
+
+```bash
+mkdir -p ../new_project
+git -C ../new_project init
+
+python3 install_agent_tooling.py ../new_project \
+  --platform codex \
+  --components harness,orchestrator \
+  --profile generic \
+  --dry-run
+
+python3 install_agent_tooling.py ../new_project \
+  --platform codex \
+  --components harness,orchestrator \
+  --profile generic \
+  --on-conflict merge
+```
+
+Then, from the target repository:
+
+```bash
+uv sync \
+  --project .tools/work-package-orchestrator \
+  --python 3.12 \
+  --dev \
+  --locked
+```
+
+Initial planning layer:
+
+1. Use the provider-neutral initial prompt:
+   `.tools/work-package-orchestrator/prompts/chatgpt-pro-create-agent-work-packages.md`
+2. Place `project_orchestrator_bundle.zip` in the repository root.
+3. Import:
+
+   ```bash
+   python3 import_agent_bundle.py
+   ```
+
+4. Validate the contract:
+
+   ```bash
+   uv run --project .tools/work-package-orchestrator \
+     python .tools/work-package-orchestrator/run_work_packages.py \
+     --validate-only
+   ```
+
+5. Once real application tooling exists, configure deterministic harness commands and
+   enable the gate.
+
+The GitHub-template materialization path remains available as a Cursor-compatible
+backward-compatibility / legacy template flow. A repository created from that Cursor
+template is not switched in-place to Codex by the installer. The provider-neutral
+from-scratch path is this modular installer from a separate distribution checkout.
+
 ## 2. Always start with a dry run
 
 ### Harness only, Codex, Python profile
@@ -86,19 +181,51 @@ recommended autonomous configuration.
 
 The installer manages exact namespaced roots, never the whole `.tools` directory.
 
+### Merge
+
 ```text
 --on-conflict merge
 ```
 
-adds only missing descendants and leaves every existing file byte-identical. Use it for a
-first non-destructive overlay.
+Under merge:
+
+- files inside already present versioned component roots remain unchanged;
+- missing files may be added;
+- existing active harness and orchestrator configs are preserved;
+- explicitly managed special surfaces are still updated structurally:
+  - the marked block in `AGENTS.md`;
+  - the marked block in `.gitignore`;
+  - managed handlers in `.cursor/hooks.json` or `.codex/hooks.json`;
+- foreign hooks and content outside those managed blocks remain intact.
+
+Use merge for a first non-destructive overlay.
+
+### Overwrite
 
 ```text
 --on-conflict overwrite
 ```
 
-replaces only the listed managed component roots. Use it when upgrading an earlier version
-of this orchestrator, because `merge` intentionally preserves the old runner and config.
+Overwrite updates versioned tooling only:
+
+- `.tools/agent-harness`
+- `.tools/work-package-orchestrator`
+- importers (`import_agent_bundle.py`, `import_chatgpt_bundle.py`)
+- the canonical guide under `docs/guides/`
+
+Overwrite does **not** delete or replace:
+
+- `.agent-state`
+- `docs/source`
+- `docs/architecture`
+- `docs/work-packages`
+
+Those planning and state surfaces are seed roots: even when the global policy is
+overwrite, the installer only merges missing descendants there.
+
+Overwrite is not a provider-migration mechanism. A detected provider conflict is
+rejected under overwrite as well. Use overwrite when upgrading an earlier version of
+this tooling, because merge intentionally preserves old runner and config files.
 Review a dry run first.
 
 The complete write phase is transactional across managed component roots, `AGENTS.md`,
@@ -128,8 +255,11 @@ For a non-interactive execution after an independently reviewed dry run, add `--
 
 ## 5. Python tooling: conservative by default
 
-`--profile python` writes gate commands but does **not** modify `pyproject.toml` or
-`uv.lock`. This respects existing uv, Poetry, PDM, Hatch, and custom project conventions.
+`--profile python` is a uv-based convenience path. Without `--configure-python` it
+requires an existing root `pyproject.toml` and an existing root `uv.lock`. It writes
+gate commands but does **not** rewrite Poetry, PDM, Hatch, or other non-uv project
+layouts. Those projects need a manually matching harness configuration.
+
 Review the generated file:
 
 ```text
@@ -142,11 +272,13 @@ The generated commands use:
 uv run --frozen --no-sync ...
 ```
 
-Therefore the repository must already have a valid lockfile and synced environment before
+Therefore the application must already be synchronized with its uv environment before
 the first hook-enforced stop.
 
-To explicitly allow the installer to add the three development tools through uv and append
-only completely missing Ruff/mypy sections, use:
+`--configure-python` requires at least an existing root `pyproject.toml`. It may add the
+three development tools through uv and append only completely missing Ruff/mypy sections.
+For a truly empty repository, install with `--profile generic` first; do not start from
+`--profile python` without a project root.
 
 ```bash
 python3 install_agent_tooling.py ../target_project \
@@ -161,13 +293,23 @@ That opt-in may change `pyproject.toml` and `uv.lock`. The Python mutation phase
 and restores both files if `uv add` or TOML validation fails. Existing `[tool.ruff]` and
 `[tool.mypy]` sections are never overwritten.
 
-For a non-Python repository, select `--profile generic`. The gate is installed disabled
-with an empty command list. Add the project's real deterministic commands and then enable
-it:
+For a non-Python or empty repository, select `--profile generic`. The gate is installed
+disabled with an empty command list. Add the project's real deterministic commands and
+then enable it:
 
 ```bash
 python3 .tools/agent-harness/harness.py configure --enable
 ```
+
+### Orchestrator environment versus application lockfile
+
+The namespaced orchestrator environment is synchronized independently from:
+
+```text
+.tools/work-package-orchestrator/uv.lock
+```
+
+Do not confuse that namespaced lockfile with the application project's root `uv.lock`.
 
 ## 6. Set the automatic repair ceiling
 

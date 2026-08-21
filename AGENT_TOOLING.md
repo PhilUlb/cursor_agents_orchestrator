@@ -11,6 +11,7 @@ shared. Only the Cursor and Codex process/hook adapters differ.
 Start here for an existing repository:
 
 - [Complete installation guide](docs/guides/agent-harness-existing-repository.md)
+- [Fresh repository bootstrap](docs/guides/agent-harness-existing-repository.md#fresh-repository-bootstrap)
 - [Harness behavior and configuration](.tools/agent-harness/README.md)
 
 Typical Python + Codex dry run:

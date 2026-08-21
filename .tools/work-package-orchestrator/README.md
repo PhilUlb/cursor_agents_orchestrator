@@ -46,6 +46,7 @@ repository-root/
 │       ├── _work-package-template.md
 │       ├── manifest.yaml
 │       └── WP-001-example.md
+├── import_agent_bundle.py
 ├── import_chatgpt_bundle.py
 ├── AGENTS.md
 ├── README.md
@@ -93,7 +94,8 @@ docs/work-packages/manifest.yaml
 | `.tools/work-package-orchestrator/run_work_packages.py` | Loads the manifest and status, starts a fresh Cursor process per WP, validates the completion report, re-runs the verifications independently, and updates the status. |
 | `.tools/work-package-orchestrator/config/orchestrator.json` | Cursor command, shell, timeouts, report requirement, independent verification, and stop-on-failure. |
 | `.tools/work-package-orchestrator/config/work-package-prompt.md` | Prompt template filled per run with WP ID, WP file, and verification commands. |
-| `import_chatgpt_bundle.py` | Root entry point for structurally validated, transactional reimport from a ZIP or unzipped bundle directory; deletes a root handoff only after a successful `--validate-only`. |
+| `import_agent_bundle.py` | Preferred root entry point for structurally validated, transactional reimport of provider-neutral or legacy Cursor planning bundles; deletes a root handoff only after a successful `--validate-only`. |
+| `import_chatgpt_bundle.py` | Legacy Cursor-compatible root importer retained for existing automation; prefer `import_agent_bundle.py` for new initial imports. |
 | `.tools/work-package-orchestrator/apply_project_bundle.py` | Dependency-free low-level engine for ZIP allowlist, path safety, dry run, backups, and rollback. |
 | `docs/work-packages/manifest.yaml` | Order, dependencies, activation status, and verification commands. |
 | `.agent-state/status.json` | Created on the first real run and holds `running`, `failed`, or `completed` per WP. |
@@ -108,6 +110,12 @@ uv run --project .tools/work-package-orchestrator \
 ```
 
 # 2. Using as a GitHub template
+
+This GitHub-template path is retained as a Cursor-compatible backward-compatibility /
+legacy materialization path. A repository created from this Cursor-oriented template
+is not migrated in-place to Codex by the installer. For a provider-neutral fresh
+repository, use the modular installer from a separate distribution checkout; see
+`docs/guides/agent-harness-existing-repository.md` under **Fresh repository bootstrap**.
 
 1. Create a new GitHub repository.
 2. Copy the full contents of this skeleton into the repository root.
@@ -161,6 +169,7 @@ the repository root:
 .tools
 .agent-state
 AGENTS.md
+import_agent_bundle.py
 import_chatgpt_bundle.py
 docs/source/README.md
 docs/architecture
@@ -636,12 +645,13 @@ orchestrator configuration files are allowed. Application code, tests, CI, depen
 lockfiles, symlinks, binaries, wrapper directories, or any other repository paths are not
 allowed.
 
-`_bundle_manifest.json` has exactly this schema:
+`_bundle_manifest.json` has exactly this schema for the preferred provider-neutral
+bundle:
 
 ```json
 {
   "format_version": 1,
-  "bundle_type": "cursor-work-package-project-layer",
+  "bundle_type": "work-package-project-layer",
   "add_or_replace": [
     "AGENTS.md",
     "docs/source/README.md",
@@ -657,6 +667,9 @@ allowed.
   ]
 }
 ```
+
+`import_agent_bundle.py` also accepts the legacy Cursor type
+`cursor-work-package-project-layer`. Prefer the neutral type for new planning runs.
 
 Every payload file must appear exactly once in `add_or_replace`. `delete` may contain only
 direct, retired `docs/work-packages/WP-*.md` files. That way the example WP or an older
@@ -683,16 +696,16 @@ Do not add another wrapper directory below `project_orchestrator_bundle/`. When 
 and directory exist, the ZIP takes precedence. Known macOS packaging artifacts (`.DS_Store`
 and anything below `__MACOSX/`) are ignored in either form.
 
-Then run:
+Then run the preferred provider-neutral importer:
 
 ```bash
-python3 import_chatgpt_bundle.py
+python3 import_agent_bundle.py
 ```
 
 On Windows PowerShell:
 
 ```powershell
-py import_chatgpt_bundle.py
+py import_agent_bundle.py
 ```
 
 The root importer proceeds without further prompts in this order:
@@ -726,7 +739,7 @@ repository root are retained automatically.
 Validate the ZIP or directory handoff structure and show the file plan:
 
 ```bash
-python3 import_chatgpt_bundle.py --dry-run
+python3 import_agent_bundle.py --dry-run
 ```
 
 The dry run changes nothing and retains the input. The final WP/manifest contract is
@@ -737,19 +750,19 @@ Import successfully but exceptionally keep the root-level ZIP or directory. The 
 option name remains valid for compatibility:
 
 ```bash
-python3 import_chatgpt_bundle.py --keep-zip
+python3 import_agent_bundle.py --keep-zip
 ```
 
 A different ZIP or directory path is explicitly supported; an input outside the repository
 root is not deleted for safety reasons even without `--keep-zip`:
 
 ```bash
-python3 import_chatgpt_bundle.py \
+python3 import_agent_bundle.py \
   --bundle /path/to/project_orchestrator_bundle.zip
 ```
 
 ```bash
-python3 import_chatgpt_bundle.py \
+python3 import_agent_bundle.py \
   --bundle /path/to/project_orchestrator_bundle
 ```
 
@@ -797,9 +810,30 @@ python3 .tools/work-package-orchestrator/apply_project_bundle.py \
   --dry-run
 ```
 
-The normal workflow, however, uses `python3 import_chatgpt_bundle.py`, because only this
-root entry point combines the full bundle contract, the final orchestrator gate, and
-safe cleanup of the selected root handoff into a closed flow.
+The normal workflow uses `python3 import_agent_bundle.py`. That compatibility wrapper
+reuses the established transactional import path, accepts both
+`work-package-project-layer` and legacy `cursor-work-package-project-layer`, and
+combines the full bundle contract, the final orchestrator gate, and safe cleanup of the
+selected root handoff into a closed flow.
+
+## Legacy Cursor importer compatibility
+
+`import_chatgpt_bundle.py` and the legacy bundle type
+`cursor-work-package-project-layer` remain present for existing Cursor automation.
+They must not be removed or functionally broken. New initial imports should use
+`import_agent_bundle.py` and the neutral type `work-package-project-layer`. The
+legacy Cursor-oriented planning prompt remains at:
+
+```text
+.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md
+```
+
+Direct legacy invocation remains available when an existing automation already depends
+on that entry point:
+
+```bash
+python3 import_chatgpt_bundle.py
+```
 
 # 13. Testing Cursor before the orchestrator
 
@@ -837,6 +871,7 @@ From the repository root:
 uv run --project .tools/work-package-orchestrator \
   ruff check \
   --config .tools/work-package-orchestrator/pyproject.toml \
+  import_agent_bundle.py \
   import_chatgpt_bundle.py \
   .tools/work-package-orchestrator
 ```
@@ -845,6 +880,7 @@ uv run --project .tools/work-package-orchestrator \
 uv run --project .tools/work-package-orchestrator \
   mypy \
   --config-file .tools/work-package-orchestrator/pyproject.toml \
+  import_agent_bundle.py \
   import_chatgpt_bundle.py \
   .tools/work-package-orchestrator/apply_to_repo.py \
   .tools/work-package-orchestrator/apply_project_bundle.py \
@@ -1215,8 +1251,8 @@ failed dependency remain blocked.
 [ ] Repo ZIP and project_context.zip prepared
 [ ] ChatGPT Pro prompt executed
 [ ] project_orchestrator_bundle.zip placed in the repository root
-[ ] Optional root dry run with import_chatgpt_bundle.py successful
-[ ] Project bundle applied with import_chatgpt_bundle.py
+[ ] Optional root dry run with import_agent_bundle.py successful
+[ ] Project bundle applied with import_agent_bundle.py
 [ ] Bundle ZIP automatically deleted after successful import
 [ ] No project_orchestrator_bundle.validation-errors.txt remaining
 [ ] Generic WP-001-example.md removed
