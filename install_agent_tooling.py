@@ -97,12 +97,20 @@ class ConflictAction(str, Enum):
     ABORT = "abort"
 
 
+class RootKind(str, Enum):
+    """Whether a managed root may be replaced or only safely seeded."""
+
+    REPLACEABLE = "replaceable"
+    SEED = "seed"
+
+
 @dataclass(frozen=True, slots=True)
 class CopyRoot:
     """One component root to copy into the target repository."""
 
     source: Path
     relative_target: Path
+    kind: RootKind = RootKind.REPLACEABLE
     exclude_names: frozenset[str] = frozenset()
 
 
@@ -116,12 +124,28 @@ class PlanItem:
 
 
 @dataclass(frozen=True, slots=True)
+class ConfigDisposition:
+    """Whether an active config file will be written or preserved."""
+
+    configure: bool
+    action: str
+    path: Path
+    details: str
+
+
+@dataclass(frozen=True, slots=True)
 class PathSnapshot:
     """Restorable snapshot of one target path."""
 
     path: Path
     existed: bool
     backup: Path | None
+
+
+HARNESS_ROOT = Path(".tools/agent-harness")
+HARNESS_CONFIG = Path(".tools/agent-harness/config/harness.json")
+ORCHESTRATOR_ROOT = Path(".tools/work-package-orchestrator")
+ORCHESTRATOR_CONFIG = Path(".tools/work-package-orchestrator/config/orchestrator.json")
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -361,7 +385,8 @@ def copy_roots_for(
         roots.append(
             CopyRoot(
                 source=source_root / ".tools/agent-harness",
-                relative_target=Path(".tools/agent-harness"),
+                relative_target=HARNESS_ROOT,
+                kind=RootKind.REPLACEABLE,
                 exclude_names=frozenset({"templates", "__pycache__"}),
             )
         )
@@ -370,7 +395,8 @@ def copy_roots_for(
             [
                 CopyRoot(
                     source=source_root / ".tools/work-package-orchestrator",
-                    relative_target=Path(".tools/work-package-orchestrator"),
+                    relative_target=ORCHESTRATOR_ROOT,
+                    kind=RootKind.REPLACEABLE,
                     exclude_names=frozenset(
                         {
                             ".mypy_cache",
@@ -384,26 +410,32 @@ def copy_roots_for(
                 CopyRoot(
                     source=source_root / ".agent-state",
                     relative_target=Path(".agent-state"),
+                    kind=RootKind.SEED,
                 ),
                 CopyRoot(
                     source=source_root / "docs/source",
                     relative_target=Path("docs/source"),
+                    kind=RootKind.SEED,
                 ),
                 CopyRoot(
                     source=source_root / "docs/architecture",
                     relative_target=Path("docs/architecture"),
+                    kind=RootKind.SEED,
                 ),
                 CopyRoot(
                     source=source_root / "docs/work-packages",
                     relative_target=Path("docs/work-packages"),
+                    kind=RootKind.SEED,
                 ),
                 CopyRoot(
                     source=source_root / "import_chatgpt_bundle.py",
                     relative_target=Path("import_chatgpt_bundle.py"),
+                    kind=RootKind.REPLACEABLE,
                 ),
                 CopyRoot(
                     source=source_root / "import_agent_bundle.py",
                     relative_target=Path("import_agent_bundle.py"),
+                    kind=RootKind.REPLACEABLE,
                 ),
             ]
         )
@@ -411,6 +443,7 @@ def copy_roots_for(
         CopyRoot(
             source=source_root / "docs/guides/agent-harness-existing-repository.md",
             relative_target=Path("docs/guides/agent-harness-existing-repository.md"),
+            kind=RootKind.REPLACEABLE,
         )
     )
     missing = [root.source for root in roots if not root.source.exists()]
@@ -476,26 +509,46 @@ def validate_managed_targets(
 
 
 def prompt_conflict(
-    path: Path, *, input_fn: Callable[[str], str] = input
+    path: Path,
+    *,
+    seed: bool = False,
+    input_fn: Callable[[str], str] = input,
 ) -> ConflictAction:
     """Ask for one component-root conflict decision."""
     print(f"\nManaged path already exists: {path.as_posix()}")
     print("  [M] Merge missing descendants; keep every existing file unchanged")
-    print("  [O] Overwrite exactly this managed root")
-    print("  [A] Abort before changing anything")
-    mapping = {
-        "m": ConflictAction.MERGE,
-        "merge": ConflictAction.MERGE,
-        "o": ConflictAction.OVERWRITE,
-        "overwrite": ConflictAction.OVERWRITE,
-        "a": ConflictAction.ABORT,
-        "abort": ConflictAction.ABORT,
-    }
+    if seed:
+        print("  [A] Abort before changing anything")
+        print(
+            "  (Overwrite is unavailable for project/state seed roots; "
+            "existing files stay byte-identical.)"
+        )
+        mapping = {
+            "m": ConflictAction.MERGE,
+            "merge": ConflictAction.MERGE,
+            "a": ConflictAction.ABORT,
+            "abort": ConflictAction.ABORT,
+        }
+        prompt = "Choose M/A: "
+        hint = "Please enter M or A."
+    else:
+        print("  [O] Overwrite exactly this managed root")
+        print("  [A] Abort before changing anything")
+        mapping = {
+            "m": ConflictAction.MERGE,
+            "merge": ConflictAction.MERGE,
+            "o": ConflictAction.OVERWRITE,
+            "overwrite": ConflictAction.OVERWRITE,
+            "a": ConflictAction.ABORT,
+            "abort": ConflictAction.ABORT,
+        }
+        prompt = "Choose M/O/A: "
+        hint = "Please enter M, O, or A."
     while True:
-        value = input_fn("Choose M/O/A: ").strip().lower()
+        value = input_fn(prompt).strip().lower()
         if value in mapping:
             return mapping[value]
-        print("Please enter M, O, or A.")
+        print(hint)
 
 
 def choose_actions(
@@ -512,13 +565,174 @@ def choose_actions(
         target = target_root / root.relative_target
         if not os.path.lexists(target):
             continue
-        action = fixed or prompt_conflict(root.relative_target, input_fn=input_fn)
+        if root.kind is RootKind.SEED:
+            if fixed is ConflictAction.ABORT:
+                raise UserAbort(
+                    f"Aborted at {root.relative_target.as_posix()}; no files changed."
+                )
+            if fixed is not None:
+                # Global overwrite is treated as a safe seed/merge for project/state.
+                decisions[root.relative_target] = ConflictAction.MERGE
+                continue
+            action = prompt_conflict(root.relative_target, seed=True, input_fn=input_fn)
+        else:
+            action = fixed or prompt_conflict(
+                root.relative_target, seed=False, input_fn=input_fn
+            )
         if action is ConflictAction.ABORT:
             raise UserAbort(
                 f"Aborted at {root.relative_target.as_posix()}; no files changed."
             )
+        if root.kind is RootKind.SEED and action is ConflictAction.OVERWRITE:
+            action = ConflictAction.MERGE
         decisions[root.relative_target] = action
     return decisions
+
+
+def effective_root_action(
+    root: CopyRoot, decisions: dict[Path, ConflictAction]
+) -> ConflictAction | None:
+    """Return the apply-time action, never allowing overwrite on seed roots."""
+    action = decisions.get(root.relative_target)
+    if root.kind is RootKind.SEED and action is ConflictAction.OVERWRITE:
+        return ConflictAction.MERGE
+    return action
+
+
+def resolve_config_disposition(
+    *,
+    target_root: Path,
+    root_relative: Path,
+    config_relative: Path,
+    decisions: dict[Path, ConflictAction],
+    component_selected: bool,
+    preserve_details: str = "existing config unchanged under merge",
+) -> ConfigDisposition | None:
+    """Decide whether an active config will be written or left untouched."""
+    if not component_selected:
+        return None
+    root_existed = os.path.lexists(target_root / root_relative)
+    config_existed = (target_root / config_relative).is_file()
+    root_action = decisions.get(root_relative)
+    if not root_existed:
+        return ConfigDisposition(
+            configure=True,
+            action="CONFIGURE",
+            path=config_relative,
+            details="new managed root; write and configure active config",
+        )
+    if root_action is ConflictAction.OVERWRITE:
+        return ConfigDisposition(
+            configure=True,
+            action="CONFIGURE",
+            path=config_relative,
+            details="overwrite versioned tooling root; rewrite active config",
+        )
+    if not config_existed:
+        return ConfigDisposition(
+            configure=True,
+            action="CONFIGURE",
+            path=config_relative,
+            details="missing config under merge; add and configure",
+        )
+    return ConfigDisposition(
+        configure=False,
+        action="PRESERVE",
+        path=config_relative,
+        details=preserve_details,
+    )
+
+
+def legacy_cursor_orchestrator_config(target_root: Path) -> bool:
+    """Return whether the active orchestrator config is a legacy Cursor v1 file."""
+    path = target_root / ORCHESTRATOR_CONFIG
+    if not path.is_file():
+        return False
+    try:
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(raw, dict):
+        return False
+    data = cast(dict[str, Any], raw)
+    return "cursor_command" in data and "agent" not in data
+
+
+def resolve_harness_config_disposition(
+    target_root: Path,
+    decisions: dict[Path, ConflictAction],
+    components: frozenset[str],
+) -> ConfigDisposition | None:
+    """Return the harness config disposition for the selected components."""
+    return resolve_config_disposition(
+        target_root=target_root,
+        root_relative=HARNESS_ROOT,
+        config_relative=HARNESS_CONFIG,
+        decisions=decisions,
+        component_selected="harness" in components,
+    )
+
+
+def resolve_orchestrator_config_disposition(
+    target_root: Path,
+    decisions: dict[Path, ConflictAction],
+    components: frozenset[str],
+) -> ConfigDisposition | None:
+    """Return the orchestrator config disposition for the selected components."""
+    preserve = (
+        "existing legacy Cursor config unchanged under merge"
+        if legacy_cursor_orchestrator_config(target_root)
+        else "existing config unchanged under merge"
+    )
+    return resolve_config_disposition(
+        target_root=target_root,
+        root_relative=ORCHESTRATOR_ROOT,
+        config_relative=ORCHESTRATOR_CONFIG,
+        decisions=decisions,
+        component_selected="orchestrator" in components,
+        preserve_details=preserve,
+    )
+
+
+def will_materialize_python_profile(
+    *,
+    profile: str,
+    components: frozenset[str],
+    harness_disposition: ConfigDisposition | None,
+) -> bool:
+    """Return whether this install will rewrite harness quality-gate commands."""
+    return (
+        profile == "python"
+        and "harness" in components
+        and harness_disposition is not None
+        and harness_disposition.configure
+    )
+
+
+def assert_python_profile_preconditions(
+    target_root: Path,
+    *,
+    configure_python: bool,
+) -> None:
+    """Reject Python-profile materialization when uv project roots are missing."""
+    pyproject = target_root / "pyproject.toml"
+    lockfile = target_root / "uv.lock"
+    remediation = (
+        "Either install with --profile generic and configure real deterministic "
+        "commands later, or initialize the repository's root uv project tooling "
+        "(including a lockfile) before using --profile python."
+    )
+    if not pyproject.is_file():
+        raise InstallerError(
+            "--profile python requires a root pyproject.toml when the harness "
+            f"config will be written. {remediation}"
+        )
+    if not configure_python and not lockfile.is_file():
+        raise InstallerError(
+            "--profile python requires a root uv.lock when the harness config "
+            "will be written without --configure-python. "
+            f"{remediation}"
+        )
 
 
 def iter_source_entries(root: CopyRoot) -> Iterable[tuple[Path, Path]]:
@@ -539,15 +753,26 @@ def build_plan(
     decisions: dict[Path, ConflictAction],
     platform: str,
     components: frozenset[str],
+    *,
+    harness_disposition: ConfigDisposition | None = None,
+    orchestrator_disposition: ConfigDisposition | None = None,
+    configure_python: bool = False,
+    profile: str = "generic",
 ) -> list[PlanItem]:
     """Build a human-readable exact copy and generated-file plan."""
     plan: list[PlanItem] = []
     for root in roots:
         target = target_root / root.relative_target
-        action = decisions.get(root.relative_target)
+        action = effective_root_action(root, decisions)
         if not os.path.lexists(target):
-            plan.append(PlanItem("COPY", root.relative_target, "new managed root"))
-        elif action is ConflictAction.OVERWRITE:
+            label = "SEED" if root.kind is RootKind.SEED else "COPY"
+            detail = (
+                "new project/state skeleton"
+                if root.kind is RootKind.SEED
+                else "new managed root"
+            )
+            plan.append(PlanItem(label, root.relative_target, detail))
+        elif action is ConflictAction.OVERWRITE and root.kind is RootKind.REPLACEABLE:
             plan.append(
                 PlanItem("OVERWRITE", root.relative_target, "replace managed root")
             )
@@ -562,13 +787,26 @@ def build_plan(
                     else root.relative_target / relative
                 )
                 exists = os.path.lexists(destination)
-                plan.append(
-                    PlanItem(
-                        "KEEP" if exists else "ADD",
-                        shown,
-                        "existing file unchanged" if exists else "missing file",
+                if root.kind is RootKind.SEED:
+                    plan.append(
+                        PlanItem(
+                            "KEEP" if exists else "ADD",
+                            shown,
+                            (
+                                "existing project/state file preserved"
+                                if exists
+                                else "missing skeleton file"
+                            ),
+                        )
                     )
-                )
+                else:
+                    plan.append(
+                        PlanItem(
+                            "KEEP" if exists else "ADD",
+                            shown,
+                            "existing file unchanged" if exists else "missing file",
+                        )
+                    )
 
     harness_available = harness_available_after_install(target_root, components)
     plan.append(
@@ -593,13 +831,69 @@ def build_plan(
                 f"selected {platform} platform only",
             )
         )
-    if "orchestrator" in components:
-        gate_state = "enabled" if harness_available else "disabled (no harness present)"
+    if harness_disposition is not None:
         plan.append(
             PlanItem(
-                "CONFIGURE",
-                Path(".tools/work-package-orchestrator/config/orchestrator.json"),
-                f"provider={platform}; global gate={gate_state}",
+                harness_disposition.action,
+                harness_disposition.path,
+                harness_disposition.details,
+            )
+        )
+        if will_materialize_python_profile(
+            profile=profile,
+            components=components,
+            harness_disposition=harness_disposition,
+        ):
+            if configure_python:
+                plan.append(
+                    PlanItem(
+                        "PYTHON",
+                        Path("pyproject.toml"),
+                        "opt-in uv add --dev and missing tool sections",
+                    )
+                )
+            else:
+                plan.append(
+                    PlanItem(
+                        "PYTHON",
+                        HARNESS_CONFIG,
+                        "materialize uv run --frozen --no-sync quality-gate commands",
+                    )
+                )
+        elif (
+            configure_python
+            and "harness" in components
+            and not harness_disposition.configure
+        ):
+            plan.append(
+                PlanItem(
+                    "SKIP",
+                    Path("pyproject.toml"),
+                    "--configure-python ignored; existing harness config preserved",
+                )
+            )
+        elif (
+            profile == "python"
+            and "harness" in components
+            and not (harness_disposition.configure)
+        ):
+            plan.append(
+                PlanItem(
+                    "SKIP",
+                    HARNESS_CONFIG,
+                    "--profile python unused; existing harness config preserved",
+                )
+            )
+    if orchestrator_disposition is not None:
+        gate_state = "enabled" if harness_available else "disabled (no harness present)"
+        details = orchestrator_disposition.details
+        if orchestrator_disposition.configure:
+            details = f"{details}; provider={platform}; global gate={gate_state}"
+        plan.append(
+            PlanItem(
+                orchestrator_disposition.action,
+                orchestrator_disposition.path,
+                details,
             )
         )
     return plan
@@ -958,14 +1252,29 @@ def apply_installation(
     profile: str,
     repair_rounds: int,
     configure_python: bool = False,
+    harness_disposition: ConfigDisposition | None = None,
+    orchestrator_disposition: ConfigDisposition | None = None,
 ) -> None:
     """Apply the reviewed plan transactionally, restoring all paths on failure."""
     harness_available = harness_available_after_install(target_root, components)
+    if harness_disposition is None:
+        harness_disposition = resolve_harness_config_disposition(
+            target_root, decisions, components
+        )
+    if orchestrator_disposition is None:
+        orchestrator_disposition = resolve_orchestrator_config_disposition(
+            target_root, decisions, components
+        )
+    run_configure_python = bool(
+        configure_python
+        and harness_disposition is not None
+        and harness_disposition.configure
+    )
     mutable_paths = [target_root / root.relative_target for root in roots]
     mutable_paths.extend([target_root / "AGENTS.md", target_root / ".gitignore"])
     if harness_available:
         mutable_paths.append(target_root / f".{platform}")
-    if configure_python:
+    if run_configure_python:
         mutable_paths.extend([target_root / "pyproject.toml", target_root / "uv.lock"])
 
     with tempfile.TemporaryDirectory(prefix="agent-tooling-backup-") as raw_backup:
@@ -974,10 +1283,15 @@ def apply_installation(
         try:
             for root in roots:
                 target = target_root / root.relative_target
-                action = decisions.get(root.relative_target)
-                if action is ConflictAction.OVERWRITE and os.path.lexists(target):
+                action = effective_root_action(root, decisions)
+                replace = (
+                    action is ConflictAction.OVERWRITE
+                    and root.kind is RootKind.REPLACEABLE
+                    and os.path.lexists(target)
+                )
+                if replace:
                     remove_path(target)
-                if not os.path.lexists(target) or action is ConflictAction.OVERWRITE:
+                if not os.path.lexists(target) or replace:
                     copy_filtered_tree(root.source, target, root.exclude_names)
                 else:
                     merge_missing(root.source, target, root.exclude_names)
@@ -999,17 +1313,20 @@ def apply_installation(
             )
             if harness_available:
                 materialize_platform(source_root, target_root, platform)
-            if "harness" in components:
+            if harness_disposition is not None and harness_disposition.configure:
                 configure_harness(
                     target_root, profile=profile, repair_rounds=repair_rounds
                 )
-            if "orchestrator" in components:
+            if (
+                orchestrator_disposition is not None
+                and orchestrator_disposition.configure
+            ):
                 configure_orchestrator_provider(
                     target_root,
                     platform,
                     global_gate_enabled=harness_available,
                 )
-            if configure_python:
+            if run_configure_python:
                 configure_python_project(target_root, dry_run=False)
         except BaseException as error:
             rollback_errors = restore_snapshots(snapshots)
@@ -1048,9 +1365,39 @@ def main(argv: Sequence[str] | None = None) -> int:
             components=components,
         )
         decisions = choose_actions(roots, target_root, args.on_conflict)
-        plan = build_plan(roots, target_root, decisions, args.platform, components)
+        harness_disposition = resolve_harness_config_disposition(
+            target_root, decisions, components
+        )
+        orchestrator_disposition = resolve_orchestrator_config_disposition(
+            target_root, decisions, components
+        )
+        materialize_python = will_materialize_python_profile(
+            profile=args.profile,
+            components=components,
+            harness_disposition=harness_disposition,
+        )
+        if materialize_python:
+            assert_python_profile_preconditions(
+                target_root, configure_python=args.configure_python
+            )
+        run_configure_python = bool(
+            args.configure_python
+            and harness_disposition is not None
+            and harness_disposition.configure
+        )
+        plan = build_plan(
+            roots,
+            target_root,
+            decisions,
+            args.platform,
+            components,
+            harness_disposition=harness_disposition,
+            orchestrator_disposition=orchestrator_disposition,
+            configure_python=args.configure_python,
+            profile=args.profile,
+        )
         print_plan(plan)
-        if args.configure_python:
+        if run_configure_python:
             configure_python_project(target_root, dry_run=True)
         if args.dry_run:
             print("\nDry run only; no files changed.")
@@ -1067,16 +1414,39 @@ def main(argv: Sequence[str] | None = None) -> int:
             profile=args.profile,
             repair_rounds=args.repair_rounds,
             configure_python=args.configure_python,
+            harness_disposition=harness_disposition,
+            orchestrator_disposition=orchestrator_disposition,
         )
         print("\nInstallation completed.")
         print(f"Platform: {args.platform}")
         print(f"Components: {', '.join(sorted(components))}")
-        if "harness" in components:
+        if harness_disposition is not None and harness_disposition.configure:
             print(f"Automatic repair rounds: {args.repair_rounds}")
+            print(f"Quality-gate profile applied: {args.profile}")
+        elif harness_disposition is not None:
+            print(
+                "Existing harness config preserved unchanged "
+                f"({HARNESS_CONFIG.as_posix()})."
+            )
         elif harness_available:
             print("Automatic repair rounds: unchanged in the existing harness")
         else:
             print("Global harness gate: disabled (orchestrator-only installation)")
+        if (
+            orchestrator_disposition is not None
+            and not orchestrator_disposition.configure
+        ):
+            print(
+                "Existing orchestrator config preserved unchanged "
+                f"({ORCHESTRATOR_CONFIG.as_posix()})."
+            )
+            if legacy_cursor_orchestrator_config(target_root):
+                print("Legacy Cursor orchestrator.json was left byte-identical.")
+        if args.configure_python and not run_configure_python:
+            print(
+                "--configure-python skipped because the existing harness config "
+                "was preserved."
+            )
         if args.platform == "codex" and harness_available:
             print("Review and trust the project hooks with `/hooks` before first use.")
         return 0

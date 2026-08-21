@@ -643,3 +643,599 @@ def test_cursor_allows_non_git_with_flag(tmp_path: Path) -> None:
     target.mkdir()
 
     _validate(installer, target, platform="cursor", allow_non_git=True)
+
+
+def _sentinel_bytes(label: str) -> bytes:
+    return f"SENTINEL::{label}::keep-byte-identical\n".encode()
+
+
+def _plant_project_state_sentinels(target: Path) -> dict[Path, bytes]:
+    files = {
+        target / ".agent-state/status.json": _sentinel_bytes("status"),
+        target / ".agent-state/reports/WP-001.json": _sentinel_bytes("report"),
+        target / "docs/source/README.md": _sentinel_bytes("source-readme"),
+        target / "docs/architecture/decisions.md": _sentinel_bytes("decisions"),
+        target / "docs/architecture/domain-model.md": _sentinel_bytes("domain"),
+        target / "docs/architecture/target-architecture.md": _sentinel_bytes(
+            "target-arch"
+        ),
+        target / "docs/work-packages/manifest.yaml": _sentinel_bytes("manifest"),
+        target / "docs/work-packages/WP-001-historical.md": _sentinel_bytes(
+            "historical-wp"
+        ),
+    }
+    for path, payload in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+    return files
+
+
+def _assert_sentinels_unchanged(files: dict[Path, bytes]) -> None:
+    for path, payload in files.items():
+        assert path.read_bytes() == payload
+
+
+def _seed_existing_tooling(
+    installer: ModuleType,
+    target: Path,
+    *,
+    platform: str,
+    components: frozenset[str],
+) -> None:
+    roots = installer.copy_roots_for(REPO_ROOT, components)
+    installer.apply_installation(
+        source_root=REPO_ROOT,
+        target_root=target,
+        roots=roots,
+        decisions={},
+        platform=platform,
+        components=components,
+        profile="generic",
+        repair_rounds=1,
+    )
+
+
+def test_overwrite_preserves_project_state_sentinels_and_updates_tooling(
+    tmp_path: Path,
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    components = frozenset({"harness", "orchestrator"})
+    _seed_existing_tooling(installer, target, platform="cursor", components=components)
+    sentinels = _plant_project_state_sentinels(target)
+    # Deliberately remove one skeleton file so overwrite/seed must ADD it back.
+    missing_skeleton = target / "docs/work-packages/_work-package-template.md"
+    if missing_skeleton.exists():
+        missing_skeleton.unlink()
+    old_harness = (target / ".tools/agent-harness/harness.py").read_bytes()
+    (target / ".tools/agent-harness/harness.py").write_text(
+        "# stale harness marker\n", encoding="utf-8"
+    )
+    old_orchestrator = (
+        target / ".tools/work-package-orchestrator/run_work_packages.py"
+    ).read_bytes()
+    (target / ".tools/work-package-orchestrator/run_work_packages.py").write_text(
+        "# stale orchestrator marker\n", encoding="utf-8"
+    )
+
+    roots = installer.copy_roots_for(REPO_ROOT, components)
+    decisions = installer.choose_actions(roots, target, "overwrite")
+    plan = installer.build_plan(
+        roots,
+        target,
+        decisions,
+        "cursor",
+        components,
+        harness_disposition=installer.resolve_harness_config_disposition(
+            target, decisions, components
+        ),
+        orchestrator_disposition=installer.resolve_orchestrator_config_disposition(
+            target, decisions, components
+        ),
+    )
+    destructive = {
+        item
+        for item in plan
+        if item.action in {"OVERWRITE", "DELETE"}
+        and (
+            str(item.path).startswith(".agent-state")
+            or str(item.path).startswith("docs/source")
+            or str(item.path).startswith("docs/architecture")
+            or str(item.path).startswith("docs/work-packages")
+        )
+    }
+    assert not destructive
+    assert decisions[Path(".agent-state")] is installer.ConflictAction.MERGE
+    assert decisions[Path("docs/work-packages")] is installer.ConflictAction.MERGE
+
+    installer.apply_installation(
+        source_root=REPO_ROOT,
+        target_root=target,
+        roots=roots,
+        decisions=decisions,
+        platform="cursor",
+        components=components,
+        profile="generic",
+        repair_rounds=3,
+    )
+
+    _assert_sentinels_unchanged(sentinels)
+    assert missing_skeleton.is_file()
+    assert (target / ".tools/agent-harness/harness.py").read_bytes() == old_harness
+    assert (
+        target / ".tools/work-package-orchestrator/run_work_packages.py"
+    ).read_bytes() == old_orchestrator
+    harness_config = json.loads(
+        (target / ".tools/agent-harness/config/harness.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert harness_config["repair"]["max_rounds"] == 3
+
+
+def test_overwrite_rolls_back_project_state_after_mid_apply_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    components = frozenset({"harness", "orchestrator"})
+    _seed_existing_tooling(installer, target, platform="cursor", components=components)
+    sentinels = _plant_project_state_sentinels(target)
+    agents_before = (target / "AGENTS.md").read_text(encoding="utf-8")
+    roots = installer.copy_roots_for(REPO_ROOT, components)
+    decisions = installer.choose_actions(roots, target, "overwrite")
+
+    def fail_platform(*args: object, **kwargs: object) -> None:
+        raise installer.InstallerError("simulated platform failure")
+
+    monkeypatch.setattr(installer, "materialize_platform", fail_platform)
+
+    with pytest.raises(installer.InstallerError, match="simulated platform failure"):
+        installer.apply_installation(
+            source_root=REPO_ROOT,
+            target_root=target,
+            roots=roots,
+            decisions=decisions,
+            platform="cursor",
+            components=components,
+            profile="generic",
+            repair_rounds=1,
+        )
+
+    _assert_sentinels_unchanged(sentinels)
+    assert (target / "AGENTS.md").read_text(encoding="utf-8") == agents_before
+
+
+@pytest.mark.parametrize(
+    ("platform", "config_payload"),
+    [
+        (
+            "cursor",
+            {
+                "version": 2,
+                "agent": {
+                    "provider": "cursor",
+                    "command": ["agent", "--custom"],
+                    "prompt_via_stdin": False,
+                },
+                "global_gate": {"enabled": False},
+                "marker": "keep-v2-cursor",
+            },
+        ),
+        (
+            "codex",
+            {
+                "version": 2,
+                "agent": {
+                    "provider": "codex",
+                    "command": ["codex", "exec", "-"],
+                    "prompt_via_stdin": True,
+                },
+                "global_gate": {"enabled": False},
+                "marker": "keep-v2-codex",
+            },
+        ),
+        (
+            "cursor",
+            {
+                "cursor_command": ["agent", "--print", "--legacy"],
+                "prompt_via_stdin": False,
+                "marker": "keep-legacy-cursor",
+            },
+        ),
+    ],
+)
+def test_merge_preserves_existing_active_configs(
+    tmp_path: Path,
+    platform: str,
+    config_payload: dict[str, object],
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    components = frozenset({"harness", "orchestrator"})
+    _seed_existing_tooling(installer, target, platform=platform, components=components)
+    harness_path = target / ".tools/agent-harness/config/harness.json"
+    harness_payload = {
+        "version": 1,
+        "repair": {"max_rounds": 9},
+        "quality_gate": {"enabled": False, "commands": ["./custom-gate.sh"]},
+        "marker": "keep-harness",
+    }
+    harness_path.write_text(
+        json.dumps(harness_payload, indent=2) + "\n", encoding="utf-8"
+    )
+    orchestrator_path = _write_orchestrator_config(target, config_payload)
+    harness_before = harness_path.read_bytes()
+    orchestrator_before = orchestrator_path.read_bytes()
+
+    roots = installer.copy_roots_for(REPO_ROOT, components)
+    decisions = installer.choose_actions(roots, target, "merge")
+    harness_disposition = installer.resolve_harness_config_disposition(
+        target, decisions, components
+    )
+    orchestrator_disposition = installer.resolve_orchestrator_config_disposition(
+        target, decisions, components
+    )
+    assert harness_disposition is not None
+    assert orchestrator_disposition is not None
+    assert harness_disposition.configure is False
+    assert orchestrator_disposition.configure is False
+    assert harness_disposition.action == "PRESERVE"
+    assert orchestrator_disposition.action == "PRESERVE"
+    if config_payload.get("marker") == "keep-legacy-cursor":
+        assert "legacy" in orchestrator_disposition.details.lower()
+
+    plan = installer.build_plan(
+        roots,
+        target,
+        decisions,
+        platform,
+        components,
+        harness_disposition=harness_disposition,
+        orchestrator_disposition=orchestrator_disposition,
+        profile="python",
+        configure_python=True,
+    )
+    assert any(
+        item.action == "PRESERVE" and item.path == installer.HARNESS_CONFIG
+        for item in plan
+    )
+    assert any(
+        item.action == "PRESERVE" and item.path == installer.ORCHESTRATOR_CONFIG
+        for item in plan
+    )
+
+    installer.apply_installation(
+        source_root=REPO_ROOT,
+        target_root=target,
+        roots=roots,
+        decisions=decisions,
+        platform=platform,
+        components=components,
+        profile="python",
+        repair_rounds=0,
+        configure_python=True,
+        harness_disposition=harness_disposition,
+        orchestrator_disposition=orchestrator_disposition,
+    )
+
+    assert harness_path.read_bytes() == harness_before
+    assert orchestrator_path.read_bytes() == orchestrator_before
+
+
+def test_merge_adds_and_configures_missing_active_configs(tmp_path: Path) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    components = frozenset({"harness", "orchestrator"})
+    _seed_existing_tooling(installer, target, platform="cursor", components=components)
+    harness_config = target / ".tools/agent-harness/config/harness.json"
+    orchestrator_config = (
+        target / ".tools/work-package-orchestrator/config/orchestrator.json"
+    )
+    harness_config.unlink()
+    orchestrator_config.unlink()
+
+    roots = installer.copy_roots_for(REPO_ROOT, components)
+    decisions = installer.choose_actions(roots, target, "merge")
+    harness_disposition = installer.resolve_harness_config_disposition(
+        target, decisions, components
+    )
+    orchestrator_disposition = installer.resolve_orchestrator_config_disposition(
+        target, decisions, components
+    )
+    assert harness_disposition is not None and harness_disposition.configure
+    assert orchestrator_disposition is not None and orchestrator_disposition.configure
+    assert "missing config" in harness_disposition.details
+
+    installer.apply_installation(
+        source_root=REPO_ROOT,
+        target_root=target,
+        roots=roots,
+        decisions=decisions,
+        platform="cursor",
+        components=components,
+        profile="generic",
+        repair_rounds=4,
+        harness_disposition=harness_disposition,
+        orchestrator_disposition=orchestrator_disposition,
+    )
+
+    harness = json.loads(harness_config.read_text(encoding="utf-8"))
+    orchestrator = json.loads(orchestrator_config.read_text(encoding="utf-8"))
+    assert harness["repair"]["max_rounds"] == 4
+    assert harness["quality_gate"]["enabled"] is False
+    assert orchestrator["agent"]["provider"] == "cursor"
+    assert orchestrator["global_gate"]["enabled"] is True
+
+
+def test_overwrite_same_provider_rewrites_orchestrator_to_current_v2(
+    tmp_path: Path,
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    components = frozenset({"harness", "orchestrator"})
+    _seed_existing_tooling(installer, target, platform="cursor", components=components)
+    sentinels = _plant_project_state_sentinels(target)
+    legacy = {
+        "cursor_command": ["agent", "--print"],
+        "prompt_via_stdin": False,
+        "marker": "legacy-before-overwrite",
+    }
+    _write_orchestrator_config(target, legacy)
+    (target / ".tools/work-package-orchestrator/run_work_packages.py").write_text(
+        "# old runner\n", encoding="utf-8"
+    )
+
+    roots = installer.copy_roots_for(REPO_ROOT, components)
+    decisions = installer.choose_actions(roots, target, "overwrite")
+    installer.apply_installation(
+        source_root=REPO_ROOT,
+        target_root=target,
+        roots=roots,
+        decisions=decisions,
+        platform="cursor",
+        components=components,
+        profile="generic",
+        repair_rounds=1,
+    )
+
+    _assert_sentinels_unchanged(sentinels)
+    config = json.loads(
+        (
+            target / ".tools/work-package-orchestrator/config/orchestrator.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert config["version"] == 2
+    assert config["agent"]["provider"] == "cursor"
+    assert "cursor_command" not in config
+    assert "marker" not in config
+    assert "# old runner" not in (
+        target / ".tools/work-package-orchestrator/run_work_packages.py"
+    ).read_text(encoding="utf-8")
+
+
+def test_python_profile_rejected_without_pyproject_before_mutation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    marker = target / "untouched.txt"
+    marker.write_text("keep\n", encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "install_agent_tooling.py",
+            str(target),
+            "--platform",
+            "cursor",
+            "--components",
+            "harness",
+            "--profile",
+            "python",
+            "--yes",
+            "--allow-non-git",
+        ],
+    )
+
+    assert installer.main() == 1
+    err = capsys.readouterr().err
+    assert "pyproject.toml" in err
+    assert "--profile generic" in err
+    assert marker.read_text(encoding="utf-8") == "keep\n"
+    assert not (target / ".tools").exists()
+
+
+def test_python_profile_rejected_without_lockfile_unless_configure_python(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    (target / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "install_agent_tooling.py",
+            str(target),
+            "--platform",
+            "cursor",
+            "--components",
+            "harness",
+            "--profile",
+            "python",
+            "--yes",
+        ],
+    )
+
+    assert installer.main() == 1
+    err = capsys.readouterr().err
+    assert "uv.lock" in err
+    assert not (target / ".tools").exists()
+
+
+def test_configure_python_reaches_uv_phase_without_prior_lockfile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    (target / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "0.0.1"\n',
+        encoding="utf-8",
+    )
+    called: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        called.append(list(command))
+
+        class Result:
+            returncode = 0
+
+        return Result()
+
+    monkeypatch.setattr(installer.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "install_agent_tooling.py",
+            str(target),
+            "--platform",
+            "cursor",
+            "--components",
+            "harness",
+            "--profile",
+            "python",
+            "--configure-python",
+            "--yes",
+        ],
+    )
+
+    assert installer.main() == 0
+    assert called
+    assert called[0][:4] == ["uv", "add", "--dev", "ruff"]
+    out = capsys.readouterr().out
+    assert "PYTHON" in out or (target / "uv.lock").exists() or called
+
+
+def test_generic_profile_installs_into_empty_git_repository(tmp_path: Path) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    roots = installer.copy_roots_for(REPO_ROOT, frozenset({"harness"}))
+
+    installer.apply_installation(
+        source_root=REPO_ROOT,
+        target_root=target,
+        roots=roots,
+        decisions={},
+        platform="codex",
+        components=frozenset({"harness"}),
+        profile="generic",
+        repair_rounds=1,
+    )
+
+    config = json.loads(
+        (target / ".tools/agent-harness/config/harness.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert config["quality_gate"]["enabled"] is False
+    assert config["quality_gate"]["commands"] == []
+
+
+def test_merge_ignores_unused_python_profile_and_configure_python(
+    tmp_path: Path,
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    components = frozenset({"harness"})
+    _seed_existing_tooling(installer, target, platform="cursor", components=components)
+    harness_path = target / ".tools/agent-harness/config/harness.json"
+    harness_before = harness_path.read_bytes()
+    pyproject = target / "pyproject.toml"
+    lockfile = target / "uv.lock"
+    pyproject.write_text("[project]\nname='demo'\n", encoding="utf-8")
+    lockfile.write_text("version = 1\n", encoding="utf-8")
+    pyproject_before = pyproject.read_bytes()
+    lock_before = lockfile.read_bytes()
+
+    roots = installer.copy_roots_for(REPO_ROOT, components)
+    decisions = installer.choose_actions(roots, target, "merge")
+    harness_disposition = installer.resolve_harness_config_disposition(
+        target, decisions, components
+    )
+    assert harness_disposition is not None
+    assert harness_disposition.configure is False
+    assert not installer.will_materialize_python_profile(
+        profile="python",
+        components=components,
+        harness_disposition=harness_disposition,
+    )
+    plan = installer.build_plan(
+        roots,
+        target,
+        decisions,
+        "cursor",
+        components,
+        harness_disposition=harness_disposition,
+        configure_python=True,
+        profile="python",
+    )
+    assert any(
+        item.action == "SKIP" and "configure-python ignored" in item.details
+        for item in plan
+    )
+
+    installer.apply_installation(
+        source_root=REPO_ROOT,
+        target_root=target,
+        roots=roots,
+        decisions=decisions,
+        platform="cursor",
+        components=components,
+        profile="python",
+        repair_rounds=0,
+        configure_python=True,
+        harness_disposition=harness_disposition,
+    )
+
+    assert harness_path.read_bytes() == harness_before
+    assert pyproject.read_bytes() == pyproject_before
+    assert lockfile.read_bytes() == lock_before
+
+
+def test_ask_mode_rejects_overwrite_option_for_seed_roots(
+    tmp_path: Path,
+) -> None:
+    installer = load_installer()
+    target = _fresh_git_target(tmp_path)
+    (target / ".agent-state").mkdir()
+    (target / ".agent-state/status.json").write_text("{}\n", encoding="utf-8")
+    roots = [
+        root
+        for root in installer.copy_roots_for(REPO_ROOT, frozenset({"orchestrator"}))
+        if root.kind is installer.RootKind.SEED
+    ]
+    answers = iter(["o", "m"])
+
+    action = installer.prompt_conflict(
+        Path(".agent-state"),
+        seed=True,
+        input_fn=lambda _prompt: next(answers),
+    )
+    assert action is installer.ConflictAction.MERGE
+
+    decisions = installer.choose_actions(
+        roots,
+        target,
+        "ask",
+        input_fn=lambda _prompt: "m",
+    )
+    assert decisions[Path(".agent-state")] is installer.ConflictAction.MERGE
