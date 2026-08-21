@@ -207,6 +207,92 @@ def harness_available_after_install(
     )
 
 
+def target_has_git(target_root: Path) -> bool:
+    """Return whether the target looks Git-initialized (``.git`` file or directory)."""
+    git_marker = target_root / ".git"
+    return git_marker.is_dir() or git_marker.is_file()
+
+
+def resolve_existing_provider(target_root: Path, *, requested: str) -> str | None:
+    """Detect the already-configured provider, or ``None`` when no config exists.
+
+    Raises ``InstallerError`` when a config is present but cannot be classified safely
+    as exactly ``cursor`` or ``codex``.
+    """
+    path = target_root / ".tools/work-package-orchestrator/config/orchestrator.json"
+    migration_tail = (
+        f"Requested provider is {requested}. A provider switch or unknown legacy "
+        "configuration must be reviewed and migrated manually; the installer will "
+        "not mutate it."
+    )
+    if not path.is_file():
+        return None
+    try:
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise InstallerError(
+            "Existing orchestrator.json is not valid JSON and cannot be classified "
+            f"safely as cursor or codex ({error}). {migration_tail}"
+        ) from error
+    if not isinstance(raw, dict):
+        raise InstallerError(
+            "Existing orchestrator.json is not a JSON object and cannot be "
+            f"classified safely as cursor or codex. {migration_tail}"
+        )
+    data = cast(dict[str, Any], raw)
+    has_agent = "agent" in data
+    has_legacy_cursor_command = "cursor_command" in data
+    if has_agent and has_legacy_cursor_command:
+        raise InstallerError(
+            "Existing orchestrator.json contains contradictory v1/v2 evidence "
+            f"(both agent and cursor_command). {migration_tail}"
+        )
+    if has_agent:
+        agent = data["agent"]
+        if not isinstance(agent, dict):
+            raise InstallerError(
+                "Existing orchestrator.json has a non-object agent field and cannot "
+                f"be classified safely as cursor or codex. {migration_tail}"
+            )
+        provider = agent.get("provider")
+        if provider not in PLATFORMS:
+            raise InstallerError(
+                "Existing orchestrator.json agent.provider is missing or unsupported "
+                f"({provider!r}); expected 'cursor' or 'codex'. {migration_tail}"
+            )
+        return cast(str, provider)
+    if has_legacy_cursor_command:
+        command = data["cursor_command"]
+        if (
+            not isinstance(command, list)
+            or not command
+            or not all(isinstance(item, str) and item for item in command)
+        ):
+            raise InstallerError(
+                "Existing orchestrator.json has an invalid legacy cursor_command and "
+                f"cannot be classified safely as cursor. {migration_tail}"
+            )
+        return "cursor"
+    raise InstallerError(
+        "Existing orchestrator.json has neither a recognizable agent.provider nor a "
+        "valid legacy cursor_command, so the configured provider cannot be classified "
+        f"safely. {migration_tail}"
+    )
+
+
+def assert_provider_compatible(target_root: Path, requested: str) -> None:
+    """Reject an in-place Cursor/Codex switch before any filesystem mutation."""
+    existing = resolve_existing_provider(target_root, requested=requested)
+    if existing is None or existing == requested:
+        return
+    raise InstallerError(
+        f"Configured provider is {existing}, but --platform {requested} was "
+        "requested. A provider switch in an already-provisioned repository must be "
+        "reviewed and migrated manually; the installer will not perform an in-place "
+        "Cursor/Codex switch."
+    )
+
+
 def validate_environment(
     *,
     source_root: Path,
@@ -242,9 +328,14 @@ def validate_environment(
         raise InstallerError(
             "Distribution repository must not be nested inside the target repository."
         )
-    if not allow_non_git and not (
-        (target_root / ".git").is_dir() or (target_root / ".git").is_file()
-    ):
+    is_git = target_has_git(target_root)
+    if platform == "codex" and not is_git:
+        raise InstallerError(
+            "Codex installation requires a Git-initialized target. Run `git init` in "
+            "the target repository first. Both Codex Exec and the installed "
+            "repository hooks require Git; --allow-non-git does not apply to Codex."
+        )
+    if not allow_non_git and not is_git:
         raise InstallerError(
             "Target has no .git file or directory; pass --allow-non-git deliberately."
         )
@@ -254,6 +345,7 @@ def validate_environment(
             f"Target already contains {opposite}. One repository may materialize only "
             "one supported platform; remove or migrate it deliberately first."
         )
+    assert_provider_compatible(target_root, platform)
     if configure_python and profile != "python":
         raise InstallerError("--configure-python requires --profile python.")
     if configure_python and "harness" not in components:
@@ -610,10 +702,23 @@ def is_managed_harness_hook(value: object) -> bool:
     return "agent-harness/harness.py" in serialized
 
 
-def merge_hooks(existing: dict[str, Any], addition: dict[str, Any]) -> dict[str, Any]:
-    """Merge hooks idempotently and replace older managed harness handlers."""
+def merge_hooks(
+    existing: dict[str, Any],
+    addition: dict[str, Any],
+    *,
+    platform: str,
+) -> dict[str, Any]:
+    """Merge hooks idempotently with platform-specific top-level schema rules."""
+    if platform not in PLATFORMS:
+        raise InstallerError(f"Unsupported platform for hook merge: {platform}")
     output = dict(existing)
-    output.setdefault("version", addition.get("version", 1))
+    if platform == "cursor":
+        output.setdefault("version", addition.get("version", 1))
+    else:
+        # Codex rejects unknown top-level fields such as Cursor's ``version``.
+        # Strip only the obsolete exact ``version: 1`` left by earlier installers.
+        if output.get("version") == 1:
+            del output["version"]
     if "description" in addition and "description" not in output:
         output["description"] = addition["description"]
     raw_existing_hooks = output.setdefault("hooks", {})
@@ -666,7 +771,7 @@ def materialize_platform(source_root: Path, target_root: Path, platform: str) ->
         if not isinstance(raw_existing, dict):
             raise InstallerError(f"Expected JSON object in {target_hooks_path}")
         existing_hooks = cast(dict[str, Any], raw_existing)
-    merged = merge_hooks(existing_hooks, template_hooks)
+    merged = merge_hooks(existing_hooks, template_hooks, platform=platform)
     target_hooks_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
 
     if platform == "codex":
