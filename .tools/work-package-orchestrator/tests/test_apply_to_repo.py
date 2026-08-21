@@ -41,6 +41,9 @@ def test_apply_to_empty_repository_copies_complete_payload(
     assert (
         target / ".tools/work-package-orchestrator/apply_project_bundle.py"
     ).is_file()
+    prompt_dir = target / ".tools/work-package-orchestrator/prompts"
+    follow_up = "chatgpt-pro-create-follow-up-work-packages.md"
+    assert (prompt_dir / follow_up).is_file()
     assert (target / ".agent-state/reports/.gitkeep").is_file()
     assert (target / "AGENTS.md").is_file()
     assert (target / "import_chatgpt_bundle.py").is_file()

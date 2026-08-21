@@ -26,6 +26,8 @@ repository-root/
 │       │   ├── orchestrator.json
 │       │   └── work-package-prompt.md
 │       ├── prompts/
+│       │   ├── chatgpt-pro-create-agent-work-packages.md
+│       │   ├── chatgpt-pro-create-follow-up-work-packages.md
 │       │   └── chatgpt-pro-create-work-packages.md
 │       └── tests/
 ├── .agent-state/
@@ -53,6 +55,16 @@ repository-root/
 
 In an existing repository, any other files and directories may sit alongside these paths.
 The installer manages only the explicitly documented paths.
+
+Prompt files:
+
+| File | Purpose |
+|---|---|
+| `chatgpt-pro-create-agent-work-packages.md` | preferred provider-neutral initial planning prompt |
+| `chatgpt-pro-create-follow-up-work-packages.md` | provider-neutral append-only continuation prompt |
+| `chatgpt-pro-create-work-packages.md` | retained legacy Cursor-oriented initial prompt |
+
+Do not delete or rename either existing initial prompt.
 
 The planning layer has exactly one canonical location: `docs/`. There are no orchestrator
 aliases at repository root named `source/`, `architecture/`, or `work-packages/`. The source
@@ -109,7 +121,14 @@ there.
 
 Before the first agent run, `AGENTS.md`, `docs/source/README.md`, the architecture
 templates, the example WP, and the manifest must be replaced with project-specific
-versions. A single ChatGPT Pro prompt produces this coherent planning layer under:
+versions. The preferred provider-neutral ChatGPT Pro prompt produces this coherent
+planning layer under:
+
+```text
+.tools/work-package-orchestrator/prompts/chatgpt-pro-create-agent-work-packages.md
+```
+
+The retained legacy Cursor-oriented initial prompt remains at:
 
 ```text
 .tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md
@@ -560,13 +579,18 @@ Create two ZIP files:
 2. all additional specifications, architecture documents, findings, and decisions as a
    file with the exact name `project_context.zip`.
 
-Then open:
+Then open the preferred provider-neutral prompt:
 
 ```text
-.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md
+.tools/work-package-orchestrator/prompts/chatgpt-pro-create-agent-work-packages.md
 ```
 
-The prompt contained there is fully copyable and restricts ChatGPT Pro to:
+The retained legacy Cursor-oriented initial prompt remains at
+`.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md`.
+A later append-only continuation uses a different overlay and prompt; see
+section 18.
+
+The preferred prompt is fully copyable and restricts ChatGPT Pro to:
 
 ```text
 AGENTS.md
@@ -751,11 +775,17 @@ this report and the same original inputs. The required second-pass output remain
 named `project_orchestrator_bundle.zip`. The import script makes no LLM calls whatsoever.
 
 The shipped template `.gitignore` includes the error report and both supported root handoff
-forms. If the skeleton is applied to an existing repository with **Merge**, that
-repository's existing `.gitignore` remains untouched by definition; add
-`/project_orchestrator_bundle.zip`, `/project_orchestrator_bundle/`, and
-`/project_orchestrator_bundle.validation-errors.txt` there if needed. A dry run also does
-not modify an existing older error report. After a successful real import it is removed.
+forms, plus `/follow_up_work_packages_bundle.zip`. If the skeleton is applied to an
+existing repository with **Merge**, that repository's existing `.gitignore` remains
+untouched by definition; add `/project_orchestrator_bundle.zip`,
+`/project_orchestrator_bundle/`, `/project_orchestrator_bundle.validation-errors.txt`,
+and `/follow_up_work_packages_bundle.zip` there if needed. A dry run also does not
+modify an existing older error report. After a successful real import it is removed.
+
+`project_orchestrator_bundle.zip` is the complete initial planning-layer bundle.
+`follow_up_work_packages_bundle.zip` is a small append-only manual overlay. Neither
+`import_agent_bundle.py` nor `import_chatgpt_bundle.py` is a delta importer; do not
+pass the follow-up ZIP to either importer.
 
 ## Low-level importer
 
@@ -949,7 +979,179 @@ uv run --project .tools/work-package-orchestrator \
   --rerun-completed
 ```
 
-# 18. How context refresh works
+# 18. Generating and applying follow-up work packages
+
+Use this workflow when an existing work-package sequence is already in the repository
+and new requirements must be added without regenerating the original planning layer.
+
+## When to use it
+
+Use the follow-up workflow after the initial planning-layer bundle has been imported
+and you need an append-only continuation: new packages that extend the currently
+implemented repository. Do not use it to replace the original sequence, rewrite
+historical packages, or rebuild `AGENTS.md`, the source map, or architecture documents
+inside the planning ZIP.
+
+## Why historical work packages are immutable
+
+Existing WP Markdown files are immutable historical planning records. Existing manifest
+entries keep their original IDs, titles, paths, dependency lists, enabled flags, and
+verification commands. They must not be renamed, reordered, deleted, disabled,
+rewritten, or renumbered.
+
+Corrections to old work become new remediation or migration packages. The first new ID
+is exactly one greater than the numerically highest existing ID.
+
+## Complete initial bundle versus follow-up overlay
+
+`project_orchestrator_bundle.zip` is the complete initial planning-layer bundle. It
+includes `_bundle_manifest.json`, `AGENTS.md`, the source map, architecture, the full
+WP sequence, and is imported by a complete-bundle importer.
+
+`follow_up_work_packages_bundle.zip` is a small append-only manual overlay. It contains
+only the complete updated `docs/work-packages/manifest.yaml` and the newly created WP
+Markdown files. It has no `_bundle_manifest.json` and no enclosing wrapper directory.
+
+Neither `import_agent_bundle.py` nor `import_chatgpt_bundle.py` is a delta importer.
+Do not pass the follow-up ZIP to either importer. After manual application,
+`run_work_packages.py --validate-only` is the deterministic contract gate. Manual
+extraction is not transactional.
+
+## Dedicated prompt
+
+Copy the provider-neutral follow-up prompt from:
+
+```text
+.tools/work-package-orchestrator/prompts/chatgpt-pro-create-follow-up-work-packages.md
+```
+
+There is exactly one shared follow-up prompt for Cursor and Codex.
+
+## Required inputs
+
+Provide ChatGPT Pro with:
+
+1. a ZIP of the complete current repository;
+2. follow-up requirements through any combination of ZIP archives, individual
+   documents, additional files, or the surrounding ChatGPT conversation.
+
+No specific filename is required for follow-up context.
+
+## Expected ZIP structure
+
+```text
+follow_up_work_packages_bundle.zip
+└── docs/
+    └── work-packages/
+        ├── manifest.yaml
+        ├── WP-<next-ID>-<slug>.md
+        └── WP-<final-new-ID>-<slug>.md
+```
+
+The archive must include every existing manifest entry unchanged and in original
+order, plus the newly appended entries, and only the newly created WP files.
+
+## Preserve execution state
+
+Do not delete `.agent-state/status.json` or existing `.agent-state/reports/*.json`.
+The follow-up overlay must not include `.agent-state/**`. Historical completion
+status remains the record of already finished packages.
+
+A fresh clone does not automatically retain Git-ignored execution state. Copy
+`.agent-state/status.json` and the existing reports from the machine that ran the
+original sequence, or the orchestrator will treat historical packages as not
+completed.
+
+## Review, overlay, validate, and execute
+
+Use Linux, macOS, or WSL. From the repository root:
+
+1. Review the ZIP before extraction:
+
+```bash
+unzip -l follow_up_work_packages_bundle.zip
+```
+
+Confirm that it contains only `docs/work-packages/manifest.yaml` and new
+`docs/work-packages/WP-*.md` files, and that no historical WP file,
+`_bundle_manifest.json`, `.agent-state`, `.tools`, application code, or other
+disallowed path is present.
+
+2. Apply it over the repository root. Keep a known Git starting point first;
+   extraction overwrites `docs/work-packages/manifest.yaml` in place and is not
+   transactional:
+
+```bash
+unzip follow_up_work_packages_bundle.zip
+```
+
+3. Review the Git diff, limited to `docs/work-packages`:
+
+```bash
+git status --short -- docs/work-packages
+git diff -- docs/work-packages
+```
+
+4. Run the deterministic orchestrator contract gate:
+
+```bash
+uv run --project .tools/work-package-orchestrator \
+  python .tools/work-package-orchestrator/run_work_packages.py \
+  --validate-only
+```
+
+5. Dry-run the prompt for the first new work package, replacing `WP-0NN` with the
+   actual first new ID:
+
+```bash
+uv run --project .tools/work-package-orchestrator \
+  python .tools/work-package-orchestrator/run_work_packages.py \
+  --only WP-0NN
+```
+
+6. Execute beginning at the first new ID. Do not start from WP-001 and do not use
+   `--rerun-completed` in a normal continuation; that flag re-executes already
+   completed historical packages:
+
+```bash
+uv run --project .tools/work-package-orchestrator \
+  python .tools/work-package-orchestrator/run_work_packages.py \
+  --execute \
+  --from WP-0NN
+```
+
+7. Inspect the first new completion report, replacing the ID as needed:
+
+```bash
+cat .agent-state/status.json
+cat .agent-state/reports/WP-0NN.json
+```
+
+The shipped template `.gitignore` ignores `/follow_up_work_packages_bundle.zip`. If
+this skeleton was applied to an existing repository with non-destructive **Merge**,
+the target `.gitignore` may have been left untouched; add that exact ignore entry
+manually in that case.
+
+## Operator checklist
+
+```text
+[ ] Current repository ZIP prepared
+[ ] Follow-up requirements provided (any files or conversation; no required filename)
+[ ] Follow-up ChatGPT Pro prompt executed
+[ ] follow_up_work_packages_bundle.zip reviewed with unzip -l
+[ ] Overlay extracted over the repository root
+[ ] Git diff limited to docs/work-packages reviewed
+[ ] Historical WP files unchanged
+[ ] .agent-state/status.json and existing reports preserved
+[ ] Fresh-clone execution state copied if this is not the original working tree
+[ ] --validate-only succeeded
+[ ] Prompt dry run for the first new WP reviewed
+[ ] Sequence started with --from <first-new-ID>
+[ ] --rerun-completed not used
+[ ] First new completion report inspected
+```
+
+# 19. How context refresh works
 
 The orchestrator starts a new operating-system process for each package:
 
@@ -971,7 +1173,7 @@ No earlier Cursor conversation is continued. The next package knows only:
 
 Therefore do not use a `--resume` or `--continue` option with the orchestrator.
 
-# 19. Failure and status behavior
+# 20. Failure and status behavior
 
 By default:
 
@@ -987,7 +1189,7 @@ results.
 With `stop_on_failure: false`, independent later packages may continue. Packages with a
 failed dependency remain blocked.
 
-# 20. Safety boundaries
+# 21. Safety boundaries
 
 - Review the repository and work packages before `--force`.
 - Run only in a dedicated workspace.
@@ -998,7 +1200,7 @@ failed dependency remain blocked.
   use `--dry-run` and a Git backup beforehand.
 - The skeleton creates no automatic Git commits.
 
-# 21. Compact start checklist
+# 22. Compact start checklist
 
 ```text
 [ ] Skeleton created as a GitHub template or applied via overlay
@@ -1040,7 +1242,7 @@ uv run --project .tools/work-package-orchestrator \
   --only WP-001
 ```
 
-# 22. Sources and currency
+# 23. Sources and currency
 
 The installation and CLI details were aligned with the official documentation as of
 **26 July 2026**:

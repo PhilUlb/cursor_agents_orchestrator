@@ -160,7 +160,14 @@ def test_orchestrator_only_without_harness_disables_global_gate(
     assert not (target / ".codex").exists()
     assert (target / "import_agent_bundle.py").is_file()
     assert (target / ".tools/work-package-orchestrator/uv.lock").is_file()
+    prompt_dir = target / ".tools/work-package-orchestrator/prompts"
+    initial = "chatgpt-pro-create-agent-work-packages.md"
+    follow_up = "chatgpt-pro-create-follow-up-work-packages.md"
+    assert (prompt_dir / initial).is_file()
+    assert (prompt_dir / follow_up).is_file()
     assert (target / "docs/guides/agent-harness-existing-repository.md").is_file()
+    gitignore = (target / ".gitignore").read_text(encoding="utf-8")
+    assert "/follow_up_work_packages_bundle.zip" in gitignore
     agents = (target / "AGENTS.md").read_text(encoding="utf-8")
     assert "deterministic quality gate" not in agents
 

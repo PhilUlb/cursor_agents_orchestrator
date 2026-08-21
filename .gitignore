@@ -25,3 +25,6 @@ __MACOSX/
 /project_orchestrator_bundle/
 /project_orchestrator_bundle.validation-errors.txt
 
+# Append-only follow-up work-package overlay (manual application; not an importer input)
+/follow_up_work_packages_bundle.zip
+

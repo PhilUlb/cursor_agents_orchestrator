@@ -32,6 +32,8 @@ def test_required_orchestrator_files_exist() -> None:
         TOOL_ROOT / "run_work_packages.py",
         TOOL_ROOT / "config/orchestrator.json",
         TOOL_ROOT / "config/work-package-prompt.md",
+        TOOL_ROOT / "prompts/chatgpt-pro-create-agent-work-packages.md",
+        TOOL_ROOT / "prompts/chatgpt-pro-create-follow-up-work-packages.md",
         TOOL_ROOT / "prompts/chatgpt-pro-create-work-packages.md",
         TOOL_ROOT / "pyproject.toml",
         TOOL_ROOT / "uv.lock",
@@ -56,3 +58,8 @@ def test_namespaced_readme_is_self_contained() -> None:
     assert "uv run --project .tools/work-package-orchestrator" in guide
     assert "uv sync" in guide
     assert "--locked" in guide
+    assert "chatgpt-pro-create-follow-up-work-packages.md" in guide
+    assert "follow_up_work_packages_bundle.zip" in guide
+    assert "append-only" in guide
+    assert "--from" in guide
+    assert "--rerun-completed" in guide

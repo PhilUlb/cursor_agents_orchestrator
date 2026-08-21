@@ -74,6 +74,7 @@ def render_gitignore_block(
                 "/project_orchestrator_bundle.zip",
                 "/project_orchestrator_bundle/",
                 "/project_orchestrator_bundle.validation-errors.txt",
+                "/follow_up_work_packages_bundle.zip",
             ]
         )
     lines.append(GITIGNORE_END)
