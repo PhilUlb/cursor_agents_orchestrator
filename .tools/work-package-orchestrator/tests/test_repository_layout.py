@@ -50,7 +50,10 @@ def test_namespaced_readme_is_self_contained() -> None:
     guide = (TOOL_ROOT / "README.md").read_text(encoding="utf-8")
     root_guide = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert guide == root_guide
-    assert "Installing the Cursor CLI" in guide
+    assert "Installing the agent CLI (Cursor or Codex)" in guide
+    assert "Authenticating the agent CLI" in guide
+    assert "Configuring the selected provider" in guide
+    assert "codex exec" in guide
     assert "apply_to_repo.py" in guide
     assert "ChatGPT Pro" in guide
     assert "import_agent_bundle.py" in guide
