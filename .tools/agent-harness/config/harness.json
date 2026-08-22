@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "repair": {
+    "max_rounds": 1
+  },
+  "quality_gate": {
+    "enabled": true,
+    "commands": [
+      "uv lock --check --project .tools/work-package-orchestrator",
+      "uv run --project .tools/work-package-orchestrator --frozen --no-sync ruff format --check .tools/agent-harness .tools/work-package-orchestrator install_agent_tooling.py import_chatgpt_bundle.py import_agent_bundle.py",
+      "uv run --project .tools/work-package-orchestrator --frozen --no-sync ruff check .tools/agent-harness .tools/work-package-orchestrator install_agent_tooling.py import_chatgpt_bundle.py import_agent_bundle.py",
+      "uv run --project .tools/work-package-orchestrator --frozen --no-sync mypy .tools/agent-harness/harness.py .tools/work-package-orchestrator/run_work_packages.py install_agent_tooling.py import_agent_bundle.py",
+      "uv run --project .tools/work-package-orchestrator --frozen --no-sync pytest -q .tools/work-package-orchestrator/tests"
+    ],
+    "shell": [
+      "bash",
+      "-lc"
+    ],
+    "timeout_seconds": 1800,
+    "max_output_characters": 12000,
+    "log_directory": ".agent-state/harness/logs",
+    "environment": {}
+  }
+}

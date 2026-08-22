@@ -41,6 +41,9 @@ def test_apply_to_empty_repository_copies_complete_payload(
     assert (
         target / ".tools/work-package-orchestrator/apply_project_bundle.py"
     ).is_file()
+    prompt_dir = target / ".tools/work-package-orchestrator/prompts"
+    follow_up = "chatgpt-pro-create-follow-up-work-packages.md"
+    assert (prompt_dir / follow_up).is_file()
     assert (target / ".agent-state/reports/.gitkeep").is_file()
     assert (target / "AGENTS.md").is_file()
     assert (target / "import_chatgpt_bundle.py").is_file()
@@ -49,7 +52,7 @@ def test_apply_to_empty_repository_copies_complete_payload(
     assert (target / "docs/architecture/domain-model.md").is_file()
     assert (target / "docs/architecture/target-architecture.md").is_file()
     assert (target / "docs/work-packages/manifest.yaml").is_file()
-    assert not (target / ".tools/work-package-orchestrator/uv.lock").exists()
+    assert (target / ".tools/work-package-orchestrator/uv.lock").is_file()
 
 
 def test_merge_adds_missing_files_and_keeps_existing_content(
@@ -109,9 +112,7 @@ def test_overwrite_replaces_only_selected_managed_subtree(
     other_doc.parent.mkdir(parents=True)
     other_doc.write_text("preserve\n", encoding="utf-8")
 
-    decisions = {
-        Path("docs/work-packages"): installer_module.ConflictAction.OVERWRITE
-    }
+    decisions = {Path("docs/work-packages"): installer_module.ConflictAction.OVERWRITE}
     plan = installer_module.create_install_plan(source_root, target, decisions)
     installer_module.apply_install_plan(plan)
 
@@ -138,9 +139,7 @@ def test_overwrite_source_readme_preserves_sibling_source_files(
     plan = installer_module.create_install_plan(source_root, target, decisions)
     installer_module.apply_install_plan(plan)
 
-    assert source_readme.read_text(encoding="utf-8").startswith(
-        "# Project Source Map"
-    )
+    assert source_readme.read_text(encoding="utf-8").startswith("# Project Source Map")
     assert specification.read_text(encoding="utf-8") == (
         "authoritative specification\n"
     )

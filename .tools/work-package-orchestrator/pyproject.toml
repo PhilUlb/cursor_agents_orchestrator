@@ -1,7 +1,7 @@
 [project]
 name = "work-package-orchestrator-tooling"
-version = "0.5.0"
-description = "Isolated tooling for sequencing repository work packages through Cursor CLI"
+version = "0.6.0"
+description = "Shared Cursor/Codex work-package orchestration and deterministic agent harness"
 requires-python = ">=3.12"
 dependencies = [
   "PyYAML>=6.0.2,<7",

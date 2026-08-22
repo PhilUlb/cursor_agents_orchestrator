@@ -7,7 +7,6 @@ from types import ModuleType
 
 import pytest
 
-
 TOOL_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = TOOL_ROOT.parents[1]
 

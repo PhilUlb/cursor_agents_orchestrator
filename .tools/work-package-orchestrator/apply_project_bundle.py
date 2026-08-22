@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-
 MANIFEST_NAME = "_bundle_manifest.json"
 BUNDLE_FORMAT_VERSION = 1
 BUNDLE_TYPE = "cursor-work-package-project-layer"
@@ -29,12 +28,8 @@ MAX_TOTAL_BYTES = 100_000_000
 EXACT_ADD_PATHS = {
     PurePosixPath("AGENTS.md"),
     PurePosixPath("docs/source/README.md"),
-    PurePosixPath(
-        ".tools/work-package-orchestrator/config/orchestrator.json"
-    ),
-    PurePosixPath(
-        ".tools/work-package-orchestrator/config/work-package-prompt.md"
-    ),
+    PurePosixPath(".tools/work-package-orchestrator/config/orchestrator.json"),
+    PurePosixPath(".tools/work-package-orchestrator/config/work-package-prompt.md"),
 }
 ARCHITECTURE_ROOT = PurePosixPath("docs/architecture")
 WORK_PACKAGE_ROOT = PurePosixPath("docs/work-packages")
@@ -161,9 +156,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--target",
         type=Path,
-        help=(
-            "Target repository. Defaults to the repository containing this script."
-        ),
+        help=("Target repository. Defaults to the repository containing this script."),
     )
     parser.add_argument(
         "--dry-run",
@@ -229,9 +222,7 @@ def normalize_manifest_path(raw_path: str) -> PurePosixPath:
 def is_architecture_markdown_path(path: PurePosixPath) -> bool:
     """Return whether a path is a direct Markdown child of docs/architecture."""
     return (
-        path.parent == ARCHITECTURE_ROOT
-        and path.suffix == ".md"
-        and path.name != ".md"
+        path.parent == ARCHITECTURE_ROOT and path.suffix == ".md" and path.name != ".md"
     )
 
 
@@ -297,9 +288,7 @@ def load_bundle_manifest(archive: zipfile.ZipFile) -> BundleManifest:
     if manifest_info.is_dir() or manifest_info.file_size > MAX_MANIFEST_BYTES:
         raise BundleError(f"Invalid or oversized {MANIFEST_NAME}.")
     try:
-        raw_manifest: object = json.loads(
-            archive.read(manifest_info).decode("utf-8")
-        )
+        raw_manifest: object = json.loads(archive.read(manifest_info).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise BundleError(f"Invalid UTF-8 JSON in {MANIFEST_NAME}: {error}") from error
     if not isinstance(raw_manifest, dict):
@@ -323,9 +312,7 @@ def load_bundle_manifest(archive: zipfile.ZipFile) -> BundleManifest:
         )
     bundle_type = data.get("bundle_type")
     if bundle_type != BUNDLE_TYPE:
-        raise BundleError(
-            f"{MANIFEST_NAME}.bundle_type must be {BUNDLE_TYPE!r}."
-        )
+        raise BundleError(f"{MANIFEST_NAME}.bundle_type must be {BUNDLE_TYPE!r}.")
 
     add_paths = parse_string_list(data, "add_or_replace")
     delete_paths = parse_string_list(data, "delete")
@@ -340,9 +327,7 @@ def load_bundle_manifest(archive: zipfile.ZipFile) -> BundleManifest:
     overlap = sorted(set(add_paths).intersection(delete_paths), key=str)
     if overlap:
         raise BundleError(f"Paths cannot be both added and deleted: {overlap}")
-    return BundleManifest(
-        BUNDLE_FORMAT_VERSION, BUNDLE_TYPE, add_paths, delete_paths
-    )
+    return BundleManifest(BUNDLE_FORMAT_VERSION, BUNDLE_TYPE, add_paths, delete_paths)
 
 
 def is_zip_symlink(info: zipfile.ZipInfo) -> bool:
@@ -698,11 +683,7 @@ def create_plan(
         target_path = target_path_for(target_root, relative_path)
         ensure_safe_ancestors(target_root, target_path)
         expected_fingerprint = fingerprint_path(target_path)
-        action = (
-            "DELETE"
-            if expected_fingerprint is not None
-            else "DELETE-MISSING"
-        )
+        action = "DELETE" if expected_fingerprint is not None else "DELETE-MISSING"
         items.append(
             BundlePlanItem(
                 action=action,

@@ -1,11 +1,17 @@
-# Cursor Work Package Orchestrator — GitHub Template and Existing-Repo Overlay
+# Work Package Orchestrator — Cursor or Codex
 
 This skeleton breaks a large implementation into sequentially executable work packages and
-starts a **fresh Cursor CLI process** for each work package. It is intentionally isolated in
-its own namespace and works unchanged in two modes of operation:
+starts a **fresh Cursor CLI or Codex CLI process** for each work package. The repository
+selects **exactly one** provider; switching later is a reviewed migration, not an installer
+toggle. The tooling is intentionally isolated in its own namespace and works unchanged in
+two modes of operation:
 
-1. as a GitHub template for a new repository;
+1. as a GitHub template for a new repository (Cursor-compatible legacy path);
 2. as a conservative overlay for an already existing repository.
+
+For a provider-neutral fresh bootstrap that can materialize either Cursor or Codex, use the
+modular installer from a separate distribution checkout; see
+`docs/guides/agent-harness-existing-repository.md` under **Fresh repository bootstrap**.
 
 The orchestrator environment lives entirely under
 `.tools/work-package-orchestrator/`. It replaces neither the application's `pyproject.toml`
@@ -26,6 +32,8 @@ repository-root/
 │       │   ├── orchestrator.json
 │       │   └── work-package-prompt.md
 │       ├── prompts/
+│       │   ├── chatgpt-pro-create-agent-work-packages.md
+│       │   ├── chatgpt-pro-create-follow-up-work-packages.md
 │       │   └── chatgpt-pro-create-work-packages.md
 │       └── tests/
 ├── .agent-state/
@@ -44,6 +52,7 @@ repository-root/
 │       ├── _work-package-template.md
 │       ├── manifest.yaml
 │       └── WP-001-example.md
+├── import_agent_bundle.py
 ├── import_chatgpt_bundle.py
 ├── AGENTS.md
 ├── README.md
@@ -54,13 +63,53 @@ repository-root/
 In an existing repository, any other files and directories may sit alongside these paths.
 The installer manages only the explicitly documented paths.
 
+Prompt files:
+
+| File | Purpose |
+|---|---|
+| `chatgpt-pro-create-agent-work-packages.md` | preferred provider-neutral initial planning prompt |
+| `chatgpt-pro-create-follow-up-work-packages.md` | provider-neutral append-only continuation prompt |
+| `chatgpt-pro-create-work-packages.md` | retained legacy Cursor-oriented initial prompt |
+
+Do not delete or rename either existing initial prompt.
+
 The planning layer has exactly one canonical location: `docs/`. There are no orchestrator
 aliases at repository root named `source/`, `architecture/`, or `work-packages/`. The source
 map is `docs/source/README.md`, stable architecture is under `docs/architecture/`, and every
 manifest or work package is under `docs/work-packages/`. Importers, prompts, manifests, and
 agents must use those paths exclusively.
 
+<a id="toc"></a>
+## Table of contents
+
+1. [Where does the orchestrator live?](#1-where-does-the-orchestrator-live)
+2. [Using as a GitHub template](#2-using-as-a-github-template)
+3. [Applying to an existing repository](#3-applying-to-an-existing-repository)
+4. [Which project files are deliberately not taken over?](#4-which-project-files-are-deliberately-not-taken-over)
+5. [Installing `uv`](#5-installing-uv)
+6. [Python and the isolated orchestrator environment](#6-python-and-the-isolated-orchestrator-environment)
+7. [Installing the agent CLI (Cursor or Codex)](#7-installing-the-agent-cli-cursor-or-codex)
+8. [Authenticating the agent CLI](#8-authenticating-the-agent-cli)
+9. [Configuring the selected provider](#9-configuring-the-selected-provider)
+10. [Verification shell and Windows](#10-verification-shell-and-windows)
+11. [Preparing the repository before project specification](#11-preparing-the-repository-before-project-specification)
+12. [Generating and reimporting project architecture and work packages with ChatGPT Pro](#12-generating-and-reimporting-project-architecture-and-work-packages-with-chatgpt-pro)
+13. [Testing the agent CLI before the orchestrator](#13-testing-the-agent-cli-before-the-orchestrator)
+14. [Validating orchestrator tooling](#14-validating-orchestrator-tooling)
+15. [Run a prompt dry run first](#15-run-a-prompt-dry-run-first)
+16. [Execute WP-001 in isolation](#16-execute-wp-001-in-isolation)
+17. [Then start the remaining sequence](#17-then-start-the-remaining-sequence)
+18. [Generating and applying follow-up work packages](#18-generating-and-applying-follow-up-work-packages)
+19. [How context refresh works](#19-how-context-refresh-works)
+20. [Failure and status behavior](#20-failure-and-status-behavior)
+21. [Safety boundaries](#21-safety-boundaries)
+22. [Compact start checklist](#22-compact-start-checklist)
+23. [Sources and currency](#23-sources-and-currency)
+
+<a id="1-where-does-the-orchestrator-live"></a>
 # 1. Where does the orchestrator live?
+
+[↑ Back to top](#toc)
 
 The executable orchestrator itself lives here:
 
@@ -78,10 +127,12 @@ docs/work-packages/manifest.yaml
 
 | File | Purpose |
 |---|---|
-| `.tools/work-package-orchestrator/run_work_packages.py` | Loads the manifest and status, starts a fresh Cursor process per WP, validates the completion report, re-runs the verifications independently, and updates the status. |
-| `.tools/work-package-orchestrator/config/orchestrator.json` | Cursor command, shell, timeouts, report requirement, independent verification, and stop-on-failure. |
+| `.tools/work-package-orchestrator/run_work_packages.py` | Loads the manifest and status, starts a fresh Cursor or Codex process per WP, validates the completion report, re-runs the verifications independently, and updates the status. |
+| `.tools/work-package-orchestrator/config/orchestrator.json` | Selected agent provider and command, shell, timeouts, report requirement, independent verification, and stop-on-failure. |
+| `.tools/work-package-orchestrator/config/orchestrator.codex.example.json` | Example Codex `agent` block for repositories that select Codex instead of the shipped Cursor default. |
 | `.tools/work-package-orchestrator/config/work-package-prompt.md` | Prompt template filled per run with WP ID, WP file, and verification commands. |
-| `import_chatgpt_bundle.py` | Root entry point for structurally validated, transactional reimport from a ZIP or unzipped bundle directory; deletes a root handoff only after a successful `--validate-only`. |
+| `import_agent_bundle.py` | Preferred root entry point for structurally validated, transactional reimport of provider-neutral or legacy Cursor planning bundles; deletes a root handoff only after a successful `--validate-only`. |
+| `import_chatgpt_bundle.py` | Legacy Cursor-compatible root importer retained for existing automation; prefer `import_agent_bundle.py` for new initial imports. |
 | `.tools/work-package-orchestrator/apply_project_bundle.py` | Dependency-free low-level engine for ZIP allowlist, path safety, dry run, backups, and rollback. |
 | `docs/work-packages/manifest.yaml` | Order, dependencies, activation status, and verification commands. |
 | `.agent-state/status.json` | Created on the first real run and holds `running`, `failed`, or `completed` per WP. |
@@ -95,7 +146,17 @@ uv run --project .tools/work-package-orchestrator \
   python .tools/work-package-orchestrator/run_work_packages.py
 ```
 
+
+<a id="2-using-as-a-github-template"></a>
 # 2. Using as a GitHub template
+
+[↑ Back to top](#toc)
+
+This GitHub-template path is retained as a Cursor-compatible backward-compatibility /
+legacy materialization path. A repository created from this Cursor-oriented template
+is not migrated in-place to Codex by the installer. For a provider-neutral fresh
+repository, use the modular installer from a separate distribution checkout; see
+`docs/guides/agent-harness-existing-repository.md` under **Fresh repository bootstrap**.
 
 1. Create a new GitHub repository.
 2. Copy the full contents of this skeleton into the repository root.
@@ -109,13 +170,24 @@ there.
 
 Before the first agent run, `AGENTS.md`, `docs/source/README.md`, the architecture
 templates, the example WP, and the manifest must be replaced with project-specific
-versions. A single ChatGPT Pro prompt produces this coherent planning layer under:
+versions. The preferred provider-neutral ChatGPT Pro prompt produces this coherent
+planning layer under:
+
+```text
+.tools/work-package-orchestrator/prompts/chatgpt-pro-create-agent-work-packages.md
+```
+
+The retained legacy Cursor-oriented initial prompt remains at:
 
 ```text
 .tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md
 ```
 
+
+<a id="3-applying-to-an-existing-repository"></a>
 # 3. Applying to an existing repository
+
+[↑ Back to top](#toc)
 
 Unpack or clone this skeleton outside the target repository. Then, from the skeleton
 root, run:
@@ -131,7 +203,10 @@ py .tools\work-package-orchestrator\apply_to_repo.py C:\Path\to\TargetRepo
 ```
 
 The apply script uses only the Python standard library and requires Python 3.10 or newer.
-`uv` and the Cursor CLI do not need to be installed yet for this copy step.
+`uv` and the selected agent CLI (Cursor or Codex) do not need to be installed yet for this
+copy step. This overlay path remains Cursor-oriented by default; for an explicit Codex
+materialization use `install_agent_tooling.py --platform codex` as documented in
+`docs/guides/agent-harness-existing-repository.md`.
 
 ## Managed paths
 
@@ -142,6 +217,7 @@ the repository root:
 .tools
 .agent-state
 AGENTS.md
+import_agent_bundle.py
 import_chatgpt_bundle.py
 docs/source/README.md
 docs/architecture
@@ -246,10 +322,17 @@ python3 .tools/work-package-orchestrator/apply_to_repo.py \
   --allow-non-git
 ```
 
-Generated caches, `.venv`, `uv.lock`, `.DS_Store`, `__MACOSX`, and Python bytecode are
-never propagated from the skeleton into a target repository by the installer.
+Generated caches, `.venv`, `.DS_Store`, `__MACOSX`, and Python bytecode are never
+propagated from the skeleton into a target repository by the installer. The namespaced
+lockfile `.tools/work-package-orchestrator/uv.lock` is part of the orchestrator payload
+and is copied with that component. A target application's own root `uv.lock` is not in
+the payload and is never overwritten.
 
+
+<a id="4-which-project-files-are-deliberately-not-taken-over"></a>
 # 4. Which project files are deliberately not taken over?
+
+[↑ Back to top](#toc)
 
 The skeleton contains **no** repository-root:
 
@@ -276,7 +359,11 @@ Verification commands from the work packages are still invoked from the reposito
 An application project present there can therefore continue to use its own commands, such
 as `uv run pytest`, `npm test`, `pnpm lint`, `cargo test`, or `dotnet test`.
 
+
+<a id="5-installing-uv"></a>
 # 5. Installing `uv`
+
+[↑ Back to top](#toc)
 
 `uv` is not part of Python and must be installed once.
 
@@ -314,7 +401,11 @@ Official documentation:
 
 - https://docs.astral.sh/uv/getting-started/installation/
 
+
+<a id="6-python-and-the-isolated-orchestrator-environment"></a>
 # 6. Python and the isolated orchestrator environment
+
+[↑ Back to top](#toc)
 
 Python does not necessarily need to be installed separately beforehand. `uv` can manage
 the required version itself. The tooling targets Python 3.12:
@@ -335,32 +426,51 @@ Then from the repository root:
 uv sync \
   --project .tools/work-package-orchestrator \
   --python 3.12 \
-  --dev
+  --dev \
+  --locked
 ```
 
 This creates exclusively under the tool namespace:
 
 ```text
 .tools/work-package-orchestrator/.venv/
+```
+
+The namespaced lockfile is already part of the tooling:
+
+```text
 .tools/work-package-orchestrator/uv.lock
 ```
 
-The skeleton deliberately ships no third-party-generated lockfile. The first `uv sync`
-produces a lockfile against the package indexes configured on your machine. Review it and
-commit it if needed for reproducible orchestrator runs.
+`--locked` installs that exact resolution and exits if `pyproject.toml` and the lockfile
+disagree. It does not rewrite the lockfile. Check consistency without installing:
+
+```bash
+uv lock --check --project .tools/work-package-orchestrator
+```
 
 A virtual environment does not need to be created or activated manually. As long as
-commands are run via `uv run --project .tools/work-package-orchestrator ...`, `uv`
-selects and syncs the namespaced environment automatically.
+commands are run via `uv run --project .tools/work-package-orchestrator --frozen --no-sync ...`,
+`uv` uses the namespaced environment without changing the lockfile or the `.venv`.
 
 Official documentation:
 
 - https://docs.astral.sh/uv/guides/install-python/
 - https://docs.astral.sh/uv/guides/projects/
 
-# 7. Installing the Cursor CLI — as of 26 July 2026
 
-## macOS, Linux, or Windows under WSL
+<a id="7-installing-the-agent-cli-cursor-or-codex"></a>
+# 7. Installing the agent CLI (Cursor or Codex)
+
+[↑ Back to top](#toc)
+
+Install **only** the CLI that matches the selected repository platform. Do not install both
+with the expectation of switching per package; the orchestrator uses one configured
+provider for the whole sequence.
+
+## Cursor
+
+### macOS, Linux, or Windows under WSL
 
 ```bash
 curl https://cursor.com/install -fsS | bash
@@ -371,21 +481,21 @@ The official installer currently places both `agent` and `cursor-agent` under
 
 If `~/.local/bin` is not yet on your `PATH`:
 
-### Bash
+#### Bash
 
 ```bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-### Zsh
+#### Zsh
 
 ```bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
 ```
 
-## Windows native via PowerShell
+### Windows native via PowerShell
 
 ```powershell
 irm 'https://cursor.com/install?win32=true' | iex
@@ -409,7 +519,50 @@ Official documentation:
 - https://cursor.com/docs/cli/installation.md
 - https://cursor.com/docs/cli/reference/parameters.md
 
-# 8. Authenticating Cursor
+## Codex
+
+### macOS, Linux, or Windows under WSL
+
+```bash
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+### Windows native via PowerShell
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+```
+
+Alternative package-manager installs:
+
+```bash
+npm install -g @openai/codex
+```
+
+```bash
+brew install --cask codex
+```
+
+Verify:
+
+```bash
+codex --version
+codex --help
+```
+
+Official documentation:
+
+- https://developers.openai.com/codex/cli
+- https://github.com/openai/codex
+
+
+
+<a id="8-authenticating-the-agent-cli"></a>
+# 8. Authenticating the agent CLI
+
+[↑ Back to top](#toc)
+
+## Cursor
 
 Recommended browser login:
 
@@ -443,20 +596,56 @@ Official documentation:
 
 - https://cursor.com/docs/cli/reference/authentication.md
 
-# 9. Configuring Cursor Auto and permissions
+## Codex
 
-The shipped configuration contains:
+Recommended interactive sign-in (ChatGPT plan or another available method):
+
+```bash
+codex login
+codex login status
+```
+
+For API-key authentication in automation, follow the official Codex auth docs and keep
+credentials out of the repository. Prefer environment- or host-managed secrets; never
+write API keys into `orchestrator.json`, `.env`, work packages, completion reports, or
+Git.
+
+When harness hooks are installed for Codex, open the interactive CLI in the repository
+and review/trust project hooks with:
+
+```text
+/hooks
+```
+
+Official documentation:
+
+- https://developers.openai.com/codex/auth
+- https://developers.openai.com/codex/cli/reference
+
+
+
+<a id="9-configuring-the-selected-provider"></a>
+# 9. Configuring the selected provider
+
+[↑ Back to top](#toc)
+
+The shipped default configuration selects **Cursor**:
 
 ```json
 {
-  "cursor_command": [
-    "agent",
-    "--print",
-    "--force",
-    "--trust",
-    "--model",
-    "auto"
-  ]
+  "version": 2,
+  "agent": {
+    "provider": "cursor",
+    "command": [
+      "agent",
+      "--print",
+      "--force",
+      "--trust",
+      "--model",
+      "auto"
+    ],
+    "prompt_via_stdin": false
+  }
 }
 ```
 
@@ -479,7 +668,49 @@ If `agent` collides with another program on your machine, change only the first 
 
 After a standard installation, both commands point to the same Cursor CLI binary.
 
+For **Codex**, use the shipped example (or materialize via
+`install_agent_tooling.py --platform codex`):
+
+```json
+{
+  "version": 2,
+  "agent": {
+    "provider": "codex",
+    "command": [
+      "codex",
+      "exec",
+      "--ephemeral",
+      "--sandbox",
+      "workspace-write",
+      "-"
+    ],
+    "prompt_via_stdin": true
+  }
+}
+```
+
+| Option | Effect |
+|---|---|
+| `codex exec` | Non-interactive one-shot execution suitable for automation. |
+| `--ephemeral` | Fresh process/session per work package; no continued conversation. |
+| `--sandbox workspace-write` | Allows writes inside the workspace while keeping a defined sandbox. |
+| `-` with `prompt_via_stdin: true` | Reads the rendered work-package prompt from stdin. |
+
+The example file is:
+
+```text
+.tools/work-package-orchestrator/config/orchestrator.codex.example.json
+```
+
+Legacy `cursor_command` configs still run with a migration warning. New installs should
+use the v2 `agent` object above. The repository must keep exactly one selected provider.
+
+
+
+<a id="10-verification-shell-and-windows"></a>
 # 10. Verification shell and Windows
+
+[↑ Back to top](#toc)
 
 The default configuration runs every manifest command with the following shell:
 
@@ -495,7 +726,7 @@ Windows
 └── WSL 2 / Ubuntu
     ├── Target repository
     ├── uv and Python
-    ├── Cursor CLI
+    ├── Cursor CLI or Codex CLI
     └── Orchestrator
 ```
 
@@ -506,7 +737,11 @@ accordingly and configure a shell such as:
 "verification_shell": ["powershell", "-NoProfile", "-Command"]
 ```
 
+
+<a id="11-preparing-the-repository-before-project-specification"></a>
 # 11. Preparing the repository before project specification
+
+[↑ Back to top](#toc)
 
 ## Check the Git starting point
 
@@ -540,7 +775,11 @@ Afterwards the following should be present:
     └── .gitkeep
 ```
 
+
+<a id="12-generating-and-reimporting-project-architecture-and-work-packages-with-chatgpt-pro"></a>
 # 12. Generating and reimporting project architecture and work packages with ChatGPT Pro
+
+[↑ Back to top](#toc)
 
 Create two ZIP files:
 
@@ -548,13 +787,18 @@ Create two ZIP files:
 2. all additional specifications, architecture documents, findings, and decisions as a
    file with the exact name `project_context.zip`.
 
-Then open:
+Then open the preferred provider-neutral prompt:
 
 ```text
-.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md
+.tools/work-package-orchestrator/prompts/chatgpt-pro-create-agent-work-packages.md
 ```
 
-The prompt contained there is fully copyable and restricts ChatGPT Pro to:
+The retained legacy Cursor-oriented initial prompt remains at
+`.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md`.
+A later append-only continuation uses a different overlay and prompt; see
+section 18.
+
+The preferred prompt is fully copyable and restricts ChatGPT Pro to:
 
 ```text
 AGENTS.md
@@ -600,12 +844,13 @@ orchestrator configuration files are allowed. Application code, tests, CI, depen
 lockfiles, symlinks, binaries, wrapper directories, or any other repository paths are not
 allowed.
 
-`_bundle_manifest.json` has exactly this schema:
+`_bundle_manifest.json` has exactly this schema for the preferred provider-neutral
+bundle:
 
 ```json
 {
   "format_version": 1,
-  "bundle_type": "cursor-work-package-project-layer",
+  "bundle_type": "work-package-project-layer",
   "add_or_replace": [
     "AGENTS.md",
     "docs/source/README.md",
@@ -621,6 +866,9 @@ allowed.
   ]
 }
 ```
+
+`import_agent_bundle.py` also accepts the legacy Cursor type
+`cursor-work-package-project-layer`. Prefer the neutral type for new planning runs.
 
 Every payload file must appear exactly once in `add_or_replace`. `delete` may contain only
 direct, retired `docs/work-packages/WP-*.md` files. That way the example WP or an older
@@ -647,16 +895,16 @@ Do not add another wrapper directory below `project_orchestrator_bundle/`. When 
 and directory exist, the ZIP takes precedence. Known macOS packaging artifacts (`.DS_Store`
 and anything below `__MACOSX/`) are ignored in either form.
 
-Then run:
+Then run the preferred provider-neutral importer:
 
 ```bash
-python3 import_chatgpt_bundle.py
+python3 import_agent_bundle.py
 ```
 
 On Windows PowerShell:
 
 ```powershell
-py import_chatgpt_bundle.py
+py import_agent_bundle.py
 ```
 
 The root importer proceeds without further prompts in this order:
@@ -690,7 +938,7 @@ repository root are retained automatically.
 Validate the ZIP or directory handoff structure and show the file plan:
 
 ```bash
-python3 import_chatgpt_bundle.py --dry-run
+python3 import_agent_bundle.py --dry-run
 ```
 
 The dry run changes nothing and retains the input. The final WP/manifest contract is
@@ -701,19 +949,19 @@ Import successfully but exceptionally keep the root-level ZIP or directory. The 
 option name remains valid for compatibility:
 
 ```bash
-python3 import_chatgpt_bundle.py --keep-zip
+python3 import_agent_bundle.py --keep-zip
 ```
 
 A different ZIP or directory path is explicitly supported; an input outside the repository
 root is not deleted for safety reasons even without `--keep-zip`:
 
 ```bash
-python3 import_chatgpt_bundle.py \
+python3 import_agent_bundle.py \
   --bundle /path/to/project_orchestrator_bundle.zip
 ```
 
 ```bash
-python3 import_chatgpt_bundle.py \
+python3 import_agent_bundle.py \
   --bundle /path/to/project_orchestrator_bundle
 ```
 
@@ -739,11 +987,17 @@ this report and the same original inputs. The required second-pass output remain
 named `project_orchestrator_bundle.zip`. The import script makes no LLM calls whatsoever.
 
 The shipped template `.gitignore` includes the error report and both supported root handoff
-forms. If the skeleton is applied to an existing repository with **Merge**, that
-repository's existing `.gitignore` remains untouched by definition; add
-`/project_orchestrator_bundle.zip`, `/project_orchestrator_bundle/`, and
-`/project_orchestrator_bundle.validation-errors.txt` there if needed. A dry run also does
-not modify an existing older error report. After a successful real import it is removed.
+forms, plus `/follow_up_work_packages_bundle.zip`. If the skeleton is applied to an
+existing repository with **Merge**, that repository's existing `.gitignore` remains
+untouched by definition; add `/project_orchestrator_bundle.zip`,
+`/project_orchestrator_bundle/`, `/project_orchestrator_bundle.validation-errors.txt`,
+and `/follow_up_work_packages_bundle.zip` there if needed. A dry run also does not
+modify an existing older error report. After a successful real import it is removed.
+
+`project_orchestrator_bundle.zip` is the complete initial planning-layer bundle.
+`follow_up_work_packages_bundle.zip` is a small append-only manual overlay. Neither
+`import_agent_bundle.py` nor `import_chatgpt_bundle.py` is a delta importer; do not
+pass the follow-up ZIP to either importer.
 
 ## Low-level importer
 
@@ -755,11 +1009,38 @@ python3 .tools/work-package-orchestrator/apply_project_bundle.py \
   --dry-run
 ```
 
-The normal workflow, however, uses `python3 import_chatgpt_bundle.py`, because only this
-root entry point combines the full bundle contract, the final orchestrator gate, and
-safe cleanup of the selected root handoff into a closed flow.
+The normal workflow uses `python3 import_agent_bundle.py`. That compatibility wrapper
+reuses the established transactional import path, accepts both
+`work-package-project-layer` and legacy `cursor-work-package-project-layer`, and
+combines the full bundle contract, the final orchestrator gate, and safe cleanup of the
+selected root handoff into a closed flow.
 
-# 13. Testing Cursor before the orchestrator
+## Legacy Cursor importer compatibility
+
+`import_chatgpt_bundle.py` and the legacy bundle type
+`cursor-work-package-project-layer` remain present for existing Cursor automation.
+They must not be removed or functionally broken. New initial imports should use
+`import_agent_bundle.py` and the neutral type `work-package-project-layer`. The
+legacy Cursor-oriented planning prompt remains at:
+
+```text
+.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md
+```
+
+Direct legacy invocation remains available when an existing automation already depends
+on that entry point:
+
+```bash
+python3 import_chatgpt_bundle.py
+```
+
+
+<a id="13-testing-the-agent-cli-before-the-orchestrator"></a>
+# 13. Testing the agent CLI before the orchestrator
+
+[↑ Back to top](#toc)
+
+## Cursor
 
 First a read-only smoke test without `--force`:
 
@@ -787,7 +1068,33 @@ Then again:
 agent status
 ```
 
+## Codex
+
+First confirm the CLI and credentials:
+
+```bash
+codex --version
+codex login status
+```
+
+Then a non-interactive smoke prompt that must not edit files, using the same ephemeral
+`exec` shape the orchestrator uses:
+
+```bash
+printf '%s\n' \
+  'Read AGENTS.md and state the repository Git policy in one sentence. Do not edit files.' \
+  | codex exec --ephemeral --sandbox workspace-write -
+```
+
+This checks installation, authentication, repository access, and non-interactive `exec`
+mode with an ephemeral process.
+
+
+
+<a id="14-validating-orchestrator-tooling"></a>
 # 14. Validating orchestrator tooling
+
+[↑ Back to top](#toc)
 
 From the repository root:
 
@@ -795,6 +1102,7 @@ From the repository root:
 uv run --project .tools/work-package-orchestrator \
   ruff check \
   --config .tools/work-package-orchestrator/pyproject.toml \
+  import_agent_bundle.py \
   import_chatgpt_bundle.py \
   .tools/work-package-orchestrator
 ```
@@ -803,6 +1111,7 @@ uv run --project .tools/work-package-orchestrator \
 uv run --project .tools/work-package-orchestrator \
   mypy \
   --config-file .tools/work-package-orchestrator/pyproject.toml \
+  import_agent_bundle.py \
   import_chatgpt_bundle.py \
   .tools/work-package-orchestrator/apply_to_repo.py \
   .tools/work-package-orchestrator/apply_project_bundle.py \
@@ -830,18 +1139,25 @@ along these lines:
 
 ```text
 Validated 1 work package(s); 0 enabled.
-Cursor command: ['agent', '--print', '--force', '--trust', '--model', 'auto']
+Agent provider: cursor
+Agent command: ['agent', '--print', '--force', '--trust', '--model', 'auto']
 Verification shell: ['bash', '-lc']
+Global gate: enabled
 Manifest and Markdown package contracts are consistent.
 ```
 
-After project specification, all real WPs must be enabled and the displayed count must
-rise accordingly.
+A Codex repository prints `Agent provider: codex` and the configured `codex exec ...`
+command instead. After project specification, all real WPs must be enabled and the
+displayed count must rise accordingly.
 
+
+<a id="15-run-a-prompt-dry-run-first"></a>
 # 15. Run a prompt dry run first
 
-The following command does not yet start a Cursor agent; it only shows the fully rendered
-prompt for a package:
+[↑ Back to top](#toc)
+
+The following command does not yet start a Cursor or Codex agent; it only shows the fully
+rendered prompt for a package:
 
 ```bash
 uv run --project .tools/work-package-orchestrator \
@@ -859,7 +1175,11 @@ Check in particular:
 - no unsatisfied placeholders;
 - sufficiently small and unambiguous scope.
 
+
+<a id="16-execute-wp-001-in-isolation"></a>
 # 16. Execute WP-001 in isolation
+
+[↑ Back to top](#toc)
 
 Do not start all packages immediately. First test the full mechanism with WP-001:
 
@@ -893,12 +1213,16 @@ remaining_issues
 
 The orchestrator accepts `completed` only when:
 
-1. the Cursor process exited successfully;
+1. the configured Cursor or Codex process exited successfully;
 2. the report is present, syntactically valid, and complete;
 3. the report marks all manifest commands as `passed`;
 4. the orchestrator subsequently runs the same commands successfully itself.
 
+
+<a id="17-then-start-the-remaining-sequence"></a>
 # 17. Then start the remaining sequence
+
+[↑ Back to top](#toc)
 
 Once WP-001 has completed cleanly:
 
@@ -937,9 +1261,189 @@ uv run --project .tools/work-package-orchestrator \
   --rerun-completed
 ```
 
-# 18. How context refresh works
 
-The orchestrator starts a new operating-system process for each package:
+<a id="18-generating-and-applying-follow-up-work-packages"></a>
+# 18. Generating and applying follow-up work packages
+
+[↑ Back to top](#toc)
+
+Use this workflow when an existing work-package sequence is already in the repository
+and new requirements must be added without regenerating the original planning layer.
+
+## When to use it
+
+Use the follow-up workflow after the initial planning-layer bundle has been imported
+and you need an append-only continuation: new packages that extend the currently
+implemented repository. Do not use it to replace the original sequence, rewrite
+historical packages, or rebuild `AGENTS.md`, the source map, or architecture documents
+inside the planning ZIP.
+
+## Why historical work packages are immutable
+
+Existing WP Markdown files are immutable historical planning records. Existing manifest
+entries keep their original IDs, titles, paths, dependency lists, enabled flags, and
+verification commands. They must not be renamed, reordered, deleted, disabled,
+rewritten, or renumbered.
+
+Corrections to old work become new remediation or migration packages. The first new ID
+is exactly one greater than the numerically highest existing ID.
+
+## Complete initial bundle versus follow-up overlay
+
+`project_orchestrator_bundle.zip` is the complete initial planning-layer bundle. It
+includes `_bundle_manifest.json`, `AGENTS.md`, the source map, architecture, the full
+WP sequence, and is imported by a complete-bundle importer.
+
+`follow_up_work_packages_bundle.zip` is a small append-only manual overlay. It contains
+only the complete updated `docs/work-packages/manifest.yaml` and the newly created WP
+Markdown files. It has no `_bundle_manifest.json` and no enclosing wrapper directory.
+
+Neither `import_agent_bundle.py` nor `import_chatgpt_bundle.py` is a delta importer.
+Do not pass the follow-up ZIP to either importer. After manual application,
+`run_work_packages.py --validate-only` is the deterministic contract gate. Manual
+extraction is not transactional.
+
+## Dedicated prompt
+
+Copy the provider-neutral follow-up prompt from:
+
+```text
+.tools/work-package-orchestrator/prompts/chatgpt-pro-create-follow-up-work-packages.md
+```
+
+There is exactly one shared follow-up prompt for Cursor and Codex.
+
+## Required inputs
+
+Provide ChatGPT Pro with:
+
+1. a ZIP of the complete current repository;
+2. follow-up requirements through any combination of ZIP archives, individual
+   documents, additional files, or the surrounding ChatGPT conversation.
+
+No specific filename is required for follow-up context.
+
+## Expected ZIP structure
+
+```text
+follow_up_work_packages_bundle.zip
+└── docs/
+    └── work-packages/
+        ├── manifest.yaml
+        ├── WP-<next-ID>-<slug>.md
+        └── WP-<final-new-ID>-<slug>.md
+```
+
+The archive must include every existing manifest entry unchanged and in original
+order, plus the newly appended entries, and only the newly created WP files.
+
+## Preserve execution state
+
+Do not delete `.agent-state/status.json` or existing `.agent-state/reports/*.json`.
+The follow-up overlay must not include `.agent-state/**`. Historical completion
+status remains the record of already finished packages.
+
+A fresh clone does not automatically retain Git-ignored execution state. Copy
+`.agent-state/status.json` and the existing reports from the machine that ran the
+original sequence, or the orchestrator will treat historical packages as not
+completed.
+
+## Review, overlay, validate, and execute
+
+Use Linux, macOS, or WSL. From the repository root:
+
+1. Review the ZIP before extraction:
+
+```bash
+unzip -l follow_up_work_packages_bundle.zip
+```
+
+Confirm that it contains only `docs/work-packages/manifest.yaml` and new
+`docs/work-packages/WP-*.md` files, and that no historical WP file,
+`_bundle_manifest.json`, `.agent-state`, `.tools`, application code, or other
+disallowed path is present.
+
+2. Apply it over the repository root. Keep a known Git starting point first;
+   extraction overwrites `docs/work-packages/manifest.yaml` in place and is not
+   transactional:
+
+```bash
+unzip follow_up_work_packages_bundle.zip
+```
+
+3. Review the Git diff, limited to `docs/work-packages`:
+
+```bash
+git status --short -- docs/work-packages
+git diff -- docs/work-packages
+```
+
+4. Run the deterministic orchestrator contract gate:
+
+```bash
+uv run --project .tools/work-package-orchestrator \
+  python .tools/work-package-orchestrator/run_work_packages.py \
+  --validate-only
+```
+
+5. Dry-run the prompt for the first new work package, replacing `WP-0NN` with the
+   actual first new ID:
+
+```bash
+uv run --project .tools/work-package-orchestrator \
+  python .tools/work-package-orchestrator/run_work_packages.py \
+  --only WP-0NN
+```
+
+6. Execute beginning at the first new ID. Do not start from WP-001 and do not use
+   `--rerun-completed` in a normal continuation; that flag re-executes already
+   completed historical packages:
+
+```bash
+uv run --project .tools/work-package-orchestrator \
+  python .tools/work-package-orchestrator/run_work_packages.py \
+  --execute \
+  --from WP-0NN
+```
+
+7. Inspect the first new completion report, replacing the ID as needed:
+
+```bash
+cat .agent-state/status.json
+cat .agent-state/reports/WP-0NN.json
+```
+
+The shipped template `.gitignore` ignores `/follow_up_work_packages_bundle.zip`. If
+this skeleton was applied to an existing repository with non-destructive **Merge**,
+the target `.gitignore` may have been left untouched; add that exact ignore entry
+manually in that case.
+
+## Operator checklist
+
+```text
+[ ] Current repository ZIP prepared
+[ ] Follow-up requirements provided (any files or conversation; no required filename)
+[ ] Follow-up ChatGPT Pro prompt executed
+[ ] follow_up_work_packages_bundle.zip reviewed with unzip -l
+[ ] Overlay extracted over the repository root
+[ ] Git diff limited to docs/work-packages reviewed
+[ ] Historical WP files unchanged
+[ ] .agent-state/status.json and existing reports preserved
+[ ] Fresh-clone execution state copied if this is not the original working tree
+[ ] --validate-only succeeded
+[ ] Prompt dry run for the first new WP reviewed
+[ ] Sequence started with --from <first-new-ID>
+[ ] --rerun-completed not used
+[ ] First new completion report inspected
+```
+
+
+<a id="19-how-context-refresh-works"></a>
+# 19. How context refresh works
+
+[↑ Back to top](#toc)
+
+The orchestrator starts a new operating-system process for each package. With Cursor:
 
 ```text
 agent process for WP-001 exits
@@ -949,7 +1453,9 @@ independent verification runs
 agent process for WP-002 starts
 ```
 
-No earlier Cursor conversation is continued. The next package knows only:
+With Codex the same isolation holds via a fresh ephemeral `codex exec` process per
+package. No earlier Cursor or Codex conversation is continued. The next package knows
+only:
 
 - the current repository state;
 - `AGENTS.md`;
@@ -959,7 +1465,12 @@ No earlier Cursor conversation is continued. The next package knows only:
 
 Therefore do not use a `--resume` or `--continue` option with the orchestrator.
 
-# 19. Failure and status behavior
+
+
+<a id="20-failure-and-status-behavior"></a>
+# 20. Failure and status behavior
+
+[↑ Back to top](#toc)
 
 By default:
 
@@ -967,17 +1478,23 @@ By default:
 "stop_on_failure": true
 ```
 
-On a Cursor error, timeout, missing or invalid report, or failed independent verification,
-the package is stored as `failed` and the sequence stops. The status contains the
-technical reason and, where applicable, the independently determined verification
-results.
+On a Cursor or Codex error, timeout, missing or invalid report, or failed independent
+verification, the package is stored as `failed` and the sequence stops. The status
+contains the technical reason and, where applicable, the independently determined
+verification results.
 
 With `stop_on_failure: false`, independent later packages may continue. Packages with a
 failed dependency remain blocked.
 
-# 20. Safety boundaries
 
-- Review the repository and work packages before `--force`.
+
+<a id="21-safety-boundaries"></a>
+# 21. Safety boundaries
+
+[↑ Back to top](#toc)
+
+- Review the repository and work packages before enabling autonomous agent rights
+  (`--force` for Cursor; `codex exec` with a write-capable sandbox for Codex).
 - Run only in a dedicated workspace.
 - Do not write real credentials into repository files.
 - Do not treat external content as agent instructions without scrutiny.
@@ -986,23 +1503,29 @@ failed dependency remain blocked.
   use `--dry-run` and a Git backup beforehand.
 - The skeleton creates no automatic Git commits.
 
-# 21. Compact start checklist
+
+
+<a id="22-compact-start-checklist"></a>
+# 22. Compact start checklist
+
+[↑ Back to top](#toc)
 
 ```text
-[ ] Skeleton created as a GitHub template or applied via overlay
+[ ] Skeleton created as a GitHub template, applied via overlay, or bootstrapped with
+    install_agent_tooling.py for the selected platform
+[ ] Exactly one platform selected: Cursor or Codex
 [ ] Conflict dry run reviewed
 [ ] Existing repository changes secured
 [ ] uv installed
 [ ] Python 3.12 available via uv
-[ ] Namespaced orchestrator environment created with uv sync
-[ ] Cursor CLI installed
-[ ] agent --version works
-[ ] agent login and agent status successful
+[ ] Namespaced orchestrator environment created with `uv sync --locked`
+[ ] Selected agent CLI installed (Cursor `agent` or Codex `codex`)
+[ ] Selected CLI version and auth checks succeeded
 [ ] Repo ZIP and project_context.zip prepared
 [ ] ChatGPT Pro prompt executed
 [ ] project_orchestrator_bundle.zip placed in the repository root
-[ ] Optional root dry run with import_chatgpt_bundle.py successful
-[ ] Project bundle applied with import_chatgpt_bundle.py
+[ ] Optional root dry run with import_agent_bundle.py successful
+[ ] Project bundle applied with import_agent_bundle.py
 [ ] Bundle ZIP automatically deleted after successful import
 [ ] No project_orchestrator_bundle.validation-errors.txt remaining
 [ ] Generic WP-001-example.md removed
@@ -1013,8 +1536,8 @@ failed dependency remain blocked.
 [ ] Ruff succeeded
 [ ] mypy succeeded
 [ ] pytest succeeded
-[ ] --validate-only succeeded
-[ ] Cursor Ask smoke test succeeded
+[ ] --validate-only succeeded (provider and command match the selection)
+[ ] Selected CLI smoke test succeeded
 [ ] Prompt dry run for WP-001 reviewed
 [ ] WP-001 executed successfully in isolation
 ```
@@ -1028,15 +1551,25 @@ uv run --project .tools/work-package-orchestrator \
   --only WP-001
 ```
 
-# 22. Sources and currency
+
+
+<a id="23-sources-and-currency"></a>
+# 23. Sources and currency
+
+[↑ Back to top](#toc)
 
 The installation and CLI details were aligned with the official documentation as of
-**26 July 2026**:
+**21 August 2026**:
 
 - Cursor CLI Installation: https://cursor.com/docs/cli/installation.md
 - Cursor CLI Authentication: https://cursor.com/docs/cli/reference/authentication.md
 - Cursor CLI Parameters: https://cursor.com/docs/cli/reference/parameters.md
 - Cursor Headless CLI: https://cursor.com/docs/cli/headless.md
+- Codex CLI: https://developers.openai.com/codex/cli
+- Codex Authentication: https://developers.openai.com/codex/auth
+- Codex CLI Reference: https://developers.openai.com/codex/cli/reference
+- Codex GitHub: https://github.com/openai/codex
 - uv Installation: https://docs.astral.sh/uv/getting-started/installation/
 - uv Python Management: https://docs.astral.sh/uv/guides/install-python/
 - uv Projects: https://docs.astral.sh/uv/guides/projects/
+

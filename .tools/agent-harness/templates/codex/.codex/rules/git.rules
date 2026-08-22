@@ -1,0 +1,97 @@
+# Interactive Codex sessions must request approval before direct Git mutations that
+# may run outside the sandbox. The shared UserPromptSubmit + PreToolUse hooks separately
+# require an explicit current-turn user request for every classified mutation.
+prefix_rule(
+    pattern = [
+        "git",
+        [
+            "add",
+            "am",
+            "apply",
+            "checkout",
+            "cherry-pick",
+            "clean",
+            "commit",
+            "fetch",
+            "merge",
+            "mv",
+            "pull",
+            "push",
+            "rebase",
+            "reset",
+            "restore",
+            "revert",
+            "rm",
+            "stash",
+            "submodule",
+            "switch",
+            "update-index",
+            "worktree",
+        ],
+    ],
+    decision = "prompt",
+    justification = "Repository Git mutations require an explicit user request and approval.",
+    match = [
+        "git add src/example.py",
+        "git commit -m example",
+        "git restore src/example.py",
+        "git push origin feature/example",
+    ],
+    not_match = [
+        "git status --short",
+        "git diff --stat",
+        "git branch --show-current",
+        "git config --get user.name",
+        "git log -5 --oneline",
+        "git remote -v",
+        "git show HEAD",
+        "git tag --list",
+    ],
+)
+
+prefix_rule(
+    pattern = [
+        "git",
+        "branch",
+        ["-c", "-C", "-d", "-D", "-m", "-M", "--copy", "--delete", "--move"],
+    ],
+    decision = "prompt",
+    justification = "Changing branches requires an explicit user request and approval.",
+)
+
+prefix_rule(
+    pattern = [
+        "git",
+        "config",
+        [
+            "--add",
+            "--rename-section",
+            "--remove-section",
+            "--replace-all",
+            "--unset",
+            "--unset-all",
+        ],
+    ],
+    decision = "prompt",
+    justification = "Changing Git configuration requires explicit user approval.",
+)
+
+prefix_rule(
+    pattern = [
+        "git",
+        "remote",
+        ["add", "prune", "remove", "rename", "set-branches", "set-head", "set-url", "update"],
+    ],
+    decision = "prompt",
+    justification = "Changing Git remotes requires explicit user approval.",
+)
+
+prefix_rule(
+    pattern = [
+        "git",
+        "tag",
+        ["-a", "-d", "-f", "-s", "-u", "--annotate", "--delete", "--force", "--sign"],
+    ],
+    decision = "prompt",
+    justification = "Changing Git tags requires explicit user approval.",
+)

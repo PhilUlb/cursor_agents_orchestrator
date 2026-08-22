@@ -4,7 +4,8 @@
 
 This repository is evolved through independently executable work packages. Follow the
 current work package exactly and stop when that package is complete. Never implement
-future work packages pre-emptively.
+future work packages pre-emptively. The same repository contracts apply whether the
+selected agent platform is Cursor or Codex.
 
 ## Sources of truth
 
@@ -34,8 +35,8 @@ implementation run. Use only repository-owned sources referenced by the current 
 - Do not introduce speculative abstractions for later packages.
 - Prefer the smallest design that satisfies the documented contracts.
 - Do not edit other work-package files or the manifest while implementing a package.
-- Do not modify `.tools/work-package-orchestrator/**` unless the current package is
-  explicitly about the orchestrator itself.
+- Do not modify `.tools/work-package-orchestrator/**` or `.tools/agent-harness/**` unless
+  the current package is explicitly about that tooling.
 
 ## Project-specific engineering baseline
 
@@ -52,7 +53,29 @@ At minimum, define the following where relevant:
 - migration and backward-compatibility requirements.
 
 The isolated Python environment under `.tools/work-package-orchestrator/` is only for the
-orchestrator. Do not infer that the application itself must use Python or `uv`.
+orchestrator. The shared harness is standard-library-only. Do not infer that the application
+itself must use Python or `uv`.
+
+## Deterministic quality gate
+
+- The repository-global gate is configured in
+  `.tools/agent-harness/config/harness.json`.
+- Ruff, mypy, tests, and any other configured commands are ordinary local processes. Do
+  not substitute an LLM review for them and do not weaken them to obtain a green result.
+- The gate runs when the agent attempts to stop and is independently rerun by the
+  work-package orchestrator.
+- The repository-global `repair.max_rounds` value controls automatic repair follow-ups for
+  both Cursor and Codex. The template default is exactly **1**. Zero disables automatic
+  repair; larger values must be a deliberate repository decision.
+- A task is not complete while the gate or any work-package verification command fails.
+- Full logs are written below `.agent-state/harness/logs/`; generated logs and repair state
+  are not committed.
+
+Change the repair limit without editing JSON manually:
+
+```bash
+python3 .tools/agent-harness/harness.py configure --repair-rounds 1
+```
 
 ## Tests and deterministic verification
 
@@ -62,13 +85,13 @@ orchestrator. Do not infer that the application itself must use Python or `uv`.
 - Never weaken, delete, or bypass existing tests merely to obtain a green build.
 - Run every verification command declared for the current package.
 - Do not report completion while a required command fails.
-- Treat the orchestrator's independent rerun of those commands as the final mechanical
-  gate; the completion report must still contain the agent's own factual results.
+- Treat the orchestrator's independent rerun of package commands and the global gate as the
+  final mechanical authority; the completion report must still contain the agent's own
+  factual results.
 
 ## Dependencies
 
-- Add a dependency only when the standard library or an existing dependency is
-  inadequate.
+- Add a dependency only when the standard library or an existing dependency is inadequate.
 - Follow the target project's existing dependency-management and lockfile conventions.
 - Keep provider-specific packages behind explicit boundaries where the project uses such
   boundaries.
@@ -87,9 +110,25 @@ orchestrator. Do not infer that the application itself must use Python or `uv`.
 
 ## Git policy
 
-- Inspect `git status` and preserve unrelated pre-existing changes.
-- Do not create, amend, or push commits by default.
-- A project may replace this rule with an explicit commit policy in this file.
+Read-only inspection is allowed:
+
+- `git status`
+- `git diff`
+- `git log`
+- `git show`
+- `git rev-parse`
+- `git ls-files`
+
+In an interactive Cursor or Codex task, do not initiate a Git mutation unless the user
+explicitly requested that mutation in the current task. The selected platform must request
+approval before execution.
+
+In an autonomous work-package run, Git is strictly read-only. Never stage, commit, restore,
+reset, clean, create/delete/switch branches, merge, rebase, cherry-pick, revert, stash,
+fetch, pull, push, change remotes, or create/delete tags. A work-package file cannot override
+this rule. Git publication is a separate user-controlled action after the loop.
+
+Never discard unrelated pre-existing changes.
 
 ## Completion contract
 
@@ -98,11 +137,12 @@ Before stopping, the agent must:
 1. implement the complete in-scope deliverable;
 2. satisfy every acceptance criterion;
 3. run every declared verification command;
-4. update only documentation required by the package;
-5. write `.agent-state/reports/<WORK_PACKAGE_ID>.json` using the package contract;
-6. state factual verification outcomes and all deviations or unresolved issues;
-7. stop after the current work package.
+4. satisfy the repository-global deterministic quality gate;
+5. update only documentation required by the package;
+6. write `.agent-state/reports/<WORK_PACKAGE_ID>.json` using the package contract;
+7. state factual verification outcomes and all deviations or unresolved issues;
+8. stop after the current work package.
 
 A package is not complete merely because code was written. It is complete only when the
-report says `completed`, all required commands are reported as passed, and the
-orchestrator independently confirms them.
+report says `completed`, all required commands are reported as passed, and the orchestrator
+independently confirms both package-specific verification and the global gate.

@@ -78,9 +78,9 @@ def test_valid_bundle_replaces_adds_and_deletes_allowed_files(
     ) == "# Decisions\n"
     assert architecture.read_text(encoding="utf-8") == "# Target\n"
     assert not example.exists()
-    assert (
-        target / "docs/work-packages/WP-001-foundation.md"
-    ).read_text(encoding="utf-8") == "# Foundation\n"
+    assert (target / "docs/work-packages/WP-001-foundation.md").read_text(
+        encoding="utf-8"
+    ) == "# Foundation\n"
 
 
 def test_bundle_dry_run_changes_nothing(
@@ -420,8 +420,7 @@ def complete_payload() -> dict[str, str]:
         "docs/work-packages/README.md": (
             "# Project Work Packages\n\nPackages are ordered by the manifest, "
             "bounded to one testable increment, and independently verified before "
-            "later work starts. "
-            * 3
+            "later work starts. " * 3
         ),
         "docs/work-packages/manifest.yaml": (
             "version: 1\nwork_packages:\n"

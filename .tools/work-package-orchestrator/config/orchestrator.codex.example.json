@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "agent": {
+    "provider": "codex",
+    "command": [
+      "codex",
+      "exec",
+      "--ephemeral",
+      "--sandbox",
+      "workspace-write",
+      "-"
+    ],
+    "prompt_via_stdin": true
+  },
+  "timeout_seconds": 7200,
+  "verification_timeout_seconds": 1800,
+  "require_completion_report": true,
+  "require_reported_verification": true,
+  "stop_on_failure": true,
+  "verification_shell": [
+    "bash",
+    "-lc"
+  ],
+  "environment": {},
+  "prompt_template": "config/work-package-prompt.md",
+  "global_gate": {
+    "enabled": true,
+    "command": [
+      "python3",
+      ".tools/agent-harness/harness.py",
+      "check",
+      "--json"
+    ],
+    "timeout_seconds": 1800
+  }
+}
