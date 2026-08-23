@@ -124,7 +124,21 @@ Machine-readable result:
 python3 .tools/agent-harness/harness.py check --json
 ```
 
-The Python profile uses frozen, non-syncing `uv` invocations:
+The shipped orchestrator skeleton uses frozen, non-syncing `uv` invocations from the
+namespaced orchestrator environment:
+
+```bash
+uv run --project .tools/work-package-orchestrator --frozen --no-sync ruff format --check --config .tools/work-package-orchestrator/pyproject.toml .tools/agent-harness .tools/work-package-orchestrator install_agent_tooling.py import_chatgpt_bundle.py import_agent_bundle.py
+uv run --project .tools/work-package-orchestrator --frozen --no-sync ruff check --config .tools/work-package-orchestrator/pyproject.toml .tools/agent-harness .tools/work-package-orchestrator install_agent_tooling.py import_chatgpt_bundle.py import_agent_bundle.py
+uv run --project .tools/work-package-orchestrator --frozen --no-sync mypy --config-file .tools/work-package-orchestrator/pyproject.toml .tools/agent-harness/harness.py install_agent_tooling.py import_agent_bundle.py import_chatgpt_bundle.py .tools/work-package-orchestrator/apply_to_repo.py .tools/work-package-orchestrator/apply_project_bundle.py .tools/work-package-orchestrator/run_work_packages.py
+uv run --project .tools/work-package-orchestrator --frozen --no-sync pytest -q -c .tools/work-package-orchestrator/pyproject.toml .tools/work-package-orchestrator/tests
+```
+
+Ruff and mypy pass explicit config paths so root-level importer scripts and `.tools/**`
+share one rule set even when the repository has no root `pyproject.toml`.
+
+After `--configure-python`, the application profile replaces those commands with root
+`pyproject.toml` linting:
 
 ```bash
 uv run --frozen --no-sync ruff format --check .

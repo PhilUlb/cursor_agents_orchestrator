@@ -192,9 +192,11 @@ def load_json(path: Path) -> dict[str, Any]:
 def require_positive_integer(data: dict[str, Any], key: str, default: int) -> int:
     """Read a positive integer configuration value."""
     value = data.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+    if isinstance(value, bool) or not isinstance(value, int):
         raise OrchestratorError(f"config.{key} must be a positive integer.")
-    return value
+    if value <= 0:
+        raise OrchestratorError(f"config.{key} must be a positive integer.")
+    return cast(int, value)
 
 
 def require_boolean(data: dict[str, Any], key: str, default: bool) -> bool:

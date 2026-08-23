@@ -1104,7 +1104,15 @@ mode with an ephemeral process.
 
 [↑ Back to top](#toc)
 
-From the repository root:
+The repository-global quality gate in `.tools/agent-harness/config/harness.json` uses the
+namespaced orchestrator Ruff, mypy, and pytest configs for skeleton tooling. Run it from
+the repository root:
+
+```bash
+python3 .tools/agent-harness/harness.py check
+```
+
+Manual Ruff checks should pass the same `--config` flag:
 
 ```bash
 uv run --project .tools/work-package-orchestrator \
@@ -1119,6 +1127,8 @@ uv run --project .tools/work-package-orchestrator \
 uv run --project .tools/work-package-orchestrator \
   mypy \
   --config-file .tools/work-package-orchestrator/pyproject.toml \
+  .tools/agent-harness/harness.py \
+  install_agent_tooling.py \
   import_agent_bundle.py \
   import_chatgpt_bundle.py \
   .tools/work-package-orchestrator/apply_to_repo.py \

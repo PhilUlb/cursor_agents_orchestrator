@@ -469,11 +469,12 @@ def render_failure_report(
         lines.extend(
             [
                 (
-                    "Give ChatGPT Pro the rejected project_orchestrator_bundle.zip, this "
-                    "report, and the same repository/project_context inputs. Instruct it "
-                    "to correct only the bundle contract violations and return exactly "
-                    "one replacement ZIP named project_orchestrator_bundle.zip. Do not "
-                    "implement application code."
+                    "Give ChatGPT Pro the rejected project_orchestrator_bundle.zip, "
+                    "this report, and the same repository/project_context inputs. "
+                    "Instruct it to correct only the bundle contract violations and "
+                    "return exactly one replacement ZIP named "
+                    "project_orchestrator_bundle.zip. Do not implement application "
+                    "code."
                 ),
                 "",
             ]
@@ -482,8 +483,9 @@ def render_failure_report(
         lines.extend(
             [
                 (
-                    "Not applicable. This is a local repository, environment, invocation, "
-                    "or cleanup problem; changing the ChatGPT Pro bundle will not fix it."
+                    "Not applicable. This is a local repository, environment, "
+                    "invocation, or cleanup problem; changing the ChatGPT Pro bundle "
+                    "will not fix it."
                 ),
                 "",
             ]
@@ -735,7 +737,7 @@ def main(
         )
         print(f"Repair report written to: {report_path}", file=sys.stderr)
         return 1
-    except Exception as error:  # noqa: BLE001  # pragma: no cover - last-resort
+    except Exception as error:  # pragma: no cover - last-resort
         failure = ImportFailure(
             "IMPORT-UNEXPECTED-001",
             f"Unexpected importer failure: {type(error).__name__}: {error}",

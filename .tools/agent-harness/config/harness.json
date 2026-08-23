@@ -7,10 +7,10 @@
     "enabled": true,
     "commands": [
       "uv lock --check --project .tools/work-package-orchestrator",
-      "uv run --project .tools/work-package-orchestrator --frozen --no-sync ruff format --check .tools/agent-harness .tools/work-package-orchestrator install_agent_tooling.py import_chatgpt_bundle.py import_agent_bundle.py",
-      "uv run --project .tools/work-package-orchestrator --frozen --no-sync ruff check .tools/agent-harness .tools/work-package-orchestrator install_agent_tooling.py import_chatgpt_bundle.py import_agent_bundle.py",
-      "uv run --project .tools/work-package-orchestrator --frozen --no-sync mypy .tools/agent-harness/harness.py .tools/work-package-orchestrator/run_work_packages.py install_agent_tooling.py import_agent_bundle.py",
-      "uv run --project .tools/work-package-orchestrator --frozen --no-sync pytest -q .tools/work-package-orchestrator/tests"
+      "uv run --project .tools/work-package-orchestrator --frozen --no-sync ruff format --check --config .tools/work-package-orchestrator/pyproject.toml .tools/agent-harness .tools/work-package-orchestrator install_agent_tooling.py import_chatgpt_bundle.py import_agent_bundle.py",
+      "uv run --project .tools/work-package-orchestrator --frozen --no-sync ruff check --config .tools/work-package-orchestrator/pyproject.toml .tools/agent-harness .tools/work-package-orchestrator install_agent_tooling.py import_chatgpt_bundle.py import_agent_bundle.py",
+      "uv run --project .tools/work-package-orchestrator --frozen --no-sync mypy --config-file .tools/work-package-orchestrator/pyproject.toml .tools/agent-harness/harness.py install_agent_tooling.py import_agent_bundle.py import_chatgpt_bundle.py .tools/work-package-orchestrator/apply_to_repo.py .tools/work-package-orchestrator/apply_project_bundle.py .tools/work-package-orchestrator/run_work_packages.py",
+      "uv run --project .tools/work-package-orchestrator --frozen --no-sync pytest -q -c .tools/work-package-orchestrator/pyproject.toml .tools/work-package-orchestrator/tests"
     ],
     "shell": [
       "bash",
