@@ -18,7 +18,7 @@ import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, cast
 
@@ -155,7 +155,7 @@ class HarnessError(RuntimeError):
     """Raised when harness configuration or execution is invalid."""
 
 
-class GitClassification(str, Enum):
+class GitClassification(StrEnum):
     """Conservative classification of one shell command."""
 
     NOT_GIT = "not_git"
@@ -286,9 +286,11 @@ def _require_non_negative_int(
     mapping: Mapping[str, Any], key: str, default: int
 ) -> int:
     value = mapping.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    if isinstance(value, bool) or not isinstance(value, int):
         raise HarnessError(f"config.{key} must be a non-negative integer.")
-    return value
+    if value < 0:
+        raise HarnessError(f"config.{key} must be a non-negative integer.")
+    return cast(int, value)
 
 
 def _require_positive_int(mapping: Mapping[str, Any], key: str, default: int) -> int:

@@ -16,13 +16,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, cast
-
-import tomllib
 
 COMPONENTS = frozenset({"harness", "orchestrator"})
 PLATFORMS = frozenset({"cursor", "codex"})
@@ -89,7 +88,7 @@ class UserAbort(InstallerError):
     """Raised when the user declines a reviewed installation plan."""
 
 
-class ConflictAction(str, Enum):
+class ConflictAction(StrEnum):
     """How to handle an existing managed directory."""
 
     MERGE = "merge"
@@ -97,7 +96,7 @@ class ConflictAction(str, Enum):
     ABORT = "abort"
 
 
-class RootKind(str, Enum):
+class RootKind(StrEnum):
     """Whether a managed root may be replaced or only safely seeded."""
 
     REPLACEABLE = "replaceable"

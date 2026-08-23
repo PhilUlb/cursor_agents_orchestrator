@@ -155,15 +155,14 @@ def test_prompt_does_not_require_future_access_to_uploaded_context() -> None:
     assert "distilled into the new work packages" in text
 
 
-def test_prompt_does_not_tell_user_to_use_complete_bundle_importers() -> None:
+def test_prompt_does_not_include_operator_import_instructions() -> None:
     text = prompt_text()
     assert "import_agent_bundle.py" not in text
     assert "import_chatgpt_bundle.py" not in text
-    assert "complete-bundle importer" in text
 
 
-def test_outer_introduction_accepts_any_follow_up_context() -> None:
+def test_prompt_accepts_any_follow_up_context() -> None:
     text = prompt_text()
     assert "ZIP of the complete current repository" in text
-    assert "No specific filename is required for follow-up context." in text
+    assert "No specific filename is required for that follow-up context." in text
     assert "any combination of ZIP archives, individual documents" in text

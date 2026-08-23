@@ -38,7 +38,7 @@ def test_required_orchestrator_files_exist() -> None:
         TOOL_ROOT / "config/work-package-prompt.md",
         TOOL_ROOT / "prompts/chatgpt-pro-create-agent-work-packages.md",
         TOOL_ROOT / "prompts/chatgpt-pro-create-follow-up-work-packages.md",
-        TOOL_ROOT / "prompts/chatgpt-pro-create-work-packages.md",
+        TOOL_ROOT / "prompts/legacy_chatgpt-pro-create-work-packages.md",
         TOOL_ROOT / "pyproject.toml",
         TOOL_ROOT / "uv.lock",
     ]
@@ -85,7 +85,28 @@ def test_preferred_initial_flow_is_provider_neutral() -> None:
     assert "Legacy Cursor" in legacy or "legacy Cursor" in legacy
     assert "import_chatgpt_bundle.py" in legacy
     assert "cursor-work-package-project-layer" in legacy
-    assert "chatgpt-pro-create-work-packages.md" in legacy
+    assert "legacy_chatgpt-pro-create-work-packages.md" in legacy
+
+
+def test_prompt_files_contain_only_chatgpt_prompt_text() -> None:
+    """Operator instructions belong in README sections, not prompt files."""
+    forbidden = (
+        "# Prompt for ChatGPT Pro",
+        "Copy the complete prompt below",
+        "Import the returned ZIP",
+        "Apply the returned ZIP",
+        "import_agent_bundle.py",
+        "import_chatgpt_bundle.py",
+    )
+    for name in (
+        "chatgpt-pro-create-agent-work-packages.md",
+        "chatgpt-pro-create-follow-up-work-packages.md",
+        "legacy_chatgpt-pro-create-work-packages.md",
+    ):
+        text = (TOOL_ROOT / "prompts" / name).read_text(encoding="utf-8")
+        assert text.startswith("You are "), name
+        for token in forbidden:
+            assert token not in text, f"{name} must not contain {token!r}"
 
 
 def test_fresh_repository_bootstrap_documents_cursor_and_codex() -> None:

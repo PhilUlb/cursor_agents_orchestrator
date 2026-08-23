@@ -10,6 +10,21 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 HARNESS_PATH = REPO_ROOT / ".tools/agent-harness/harness.py"
+DEFAULT_HARNESS_CONFIG = REPO_ROOT / ".tools/agent-harness/config/harness.json"
+ORCHESTRATOR_RUFF_CONFIG = "--config .tools/work-package-orchestrator/pyproject.toml"
+ORCHESTRATOR_MYPY_CONFIG = (
+    "--config-file .tools/work-package-orchestrator/pyproject.toml"
+)
+ORCHESTRATOR_PYTEST_CONFIG = "-c .tools/work-package-orchestrator/pyproject.toml"
+DEFAULT_MYPY_TARGETS = (
+    ".tools/agent-harness/harness.py",
+    "install_agent_tooling.py",
+    "import_agent_bundle.py",
+    "import_chatgpt_bundle.py",
+    ".tools/work-package-orchestrator/apply_to_repo.py",
+    ".tools/work-package-orchestrator/apply_project_bundle.py",
+    ".tools/work-package-orchestrator/run_work_packages.py",
+)
 
 
 def load_harness() -> ModuleType:
@@ -196,6 +211,44 @@ def test_codex_stop_honors_single_repo_global_repair_round(
     assert "quality gate failed" in first["reason"].lower()
     assert second["continue"] is True
     assert "1 automatic repair" in second["systemMessage"]
+
+
+def test_default_harness_ruff_commands_use_orchestrator_config() -> None:
+    config = json.loads(DEFAULT_HARNESS_CONFIG.read_text(encoding="utf-8"))
+    commands = config["quality_gate"]["commands"]
+    ruff_commands = [
+        command for command in commands if " ruff format --check " in command
+    ] + [command for command in commands if " ruff check " in command]
+    assert len(ruff_commands) == 2
+    for command in ruff_commands:
+        assert ORCHESTRATOR_RUFF_CONFIG in command
+        assert "install_agent_tooling.py" in command
+        assert "import_agent_bundle.py" in command
+
+
+def test_default_harness_mypy_command_uses_orchestrator_config() -> None:
+    config = json.loads(DEFAULT_HARNESS_CONFIG.read_text(encoding="utf-8"))
+    mypy_commands = [
+        command for command in config["quality_gate"]["commands"] if " mypy " in command
+    ]
+    assert len(mypy_commands) == 1
+    command = mypy_commands[0]
+    assert ORCHESTRATOR_MYPY_CONFIG in command
+    for target in DEFAULT_MYPY_TARGETS:
+        assert target in command
+
+
+def test_default_harness_pytest_command_uses_orchestrator_config() -> None:
+    config = json.loads(DEFAULT_HARNESS_CONFIG.read_text(encoding="utf-8"))
+    pytest_commands = [
+        command
+        for command in config["quality_gate"]["commands"]
+        if " pytest " in command
+    ]
+    assert len(pytest_commands) == 1
+    command = pytest_commands[0]
+    assert ORCHESTRATOR_PYTEST_CONFIG in command
+    assert ".tools/work-package-orchestrator/tests" in command
 
 
 def test_quality_gate_runs_deterministically_and_writes_log(tmp_path: Path) -> None:

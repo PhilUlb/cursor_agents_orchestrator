@@ -106,16 +106,18 @@ uv sync \
 
 Initial planning layer:
 
-1. Use the provider-neutral initial prompt:
+1. Copy the entire contents of the provider-neutral initial prompt into ChatGPT Pro:
    `.tools/work-package-orchestrator/prompts/chatgpt-pro-create-agent-work-packages.md`
-2. Place `project_orchestrator_bundle.zip` in the repository root.
-3. Import:
+2. Attach a ZIP of the complete current repository and a file named exactly
+   `project_context.zip`.
+3. Place `project_orchestrator_bundle.zip` in the repository root.
+4. Import:
 
    ```bash
    python3 import_agent_bundle.py
    ```
 
-4. Validate the contract:
+5. Validate the contract:
 
    ```bash
    uv run --project .tools/work-package-orchestrator \
@@ -123,7 +125,7 @@ Initial planning layer:
      --validate-only
    ```
 
-5. Once real application tooling exists, configure deterministic harness commands and
+6. Once real application tooling exists, configure deterministic harness commands and
    enable the gate.
 
 The GitHub-template materialization path remains available as a Cursor-compatible
@@ -442,6 +444,11 @@ The provider-neutral planning prompt is:
 ```text
 .tools/work-package-orchestrator/prompts/chatgpt-pro-create-agent-work-packages.md
 ```
+
+Copy the entire file into ChatGPT Pro and attach:
+
+1. a ZIP of the complete current repository; and
+2. the project-specific context archive named exactly `project_context.zip`.
 
 It produces `project_orchestrator_bundle.zip` with the neutral manifest type:
 

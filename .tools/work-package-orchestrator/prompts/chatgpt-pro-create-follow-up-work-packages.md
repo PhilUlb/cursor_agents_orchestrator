@@ -1,14 +1,3 @@
-# Prompt for ChatGPT Pro: create an append-only follow-up work-package sequence
-
-Copy the complete prompt below into ChatGPT Pro and provide:
-
-1. a ZIP of the complete current repository; and
-2. follow-up requirements through any combination of ZIP archives, individual documents,
-   additional files, or the surrounding ChatGPT conversation.
-
-No specific filename is required for follow-up context.
-
-```text
 You are extending an existing repository that already contains the shared Cursor/Codex
 work-package orchestrator and an existing work-package sequence.
 
@@ -282,8 +271,3 @@ The final ChatGPT response must contain only:
 - one download link for `follow_up_work_packages_bundle.zip`.
 
 Do not paste the manifest or WP contents into chat.
-```
-
-Apply the returned ZIP as a reviewed overlay over the repository root. Then run the
-orchestrator `--validate-only` gate before executing the new packages. Do not pass this
-ZIP to a complete-bundle importer.
