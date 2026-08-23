@@ -1,11 +1,3 @@
-# Prompt for ChatGPT Pro: create a provider-neutral project planning layer
-
-Copy the complete prompt below into ChatGPT Pro and attach:
-
-1. a ZIP of the complete current repository; and
-2. the project-specific context archive named exactly `project_context.zip`.
-
-```text
 You are adapting an existing repository that contains the shared Cursor/Codex work-package
 orchestrator and its generic project-planning templates.
 
@@ -221,10 +213,3 @@ The ZIP may additionally contain only:
 
 The neutral `bundle_type` is mandatory for new output. The repository's compatible import
 entry point accepts this neutral value and the legacy Cursor value.
-```
-
-Import the returned ZIP from the target repository root with:
-
-```bash
-python3 import_agent_bundle.py
-```

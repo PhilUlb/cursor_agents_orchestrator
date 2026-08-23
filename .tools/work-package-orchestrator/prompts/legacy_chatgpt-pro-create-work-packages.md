@@ -1,11 +1,3 @@
-# Prompt for ChatGPT Pro: create the project planning layer and work packages
-
-Copy the complete prompt below into ChatGPT Pro and attach both:
-
-1. the current repository as a ZIP; and
-2. the project-specific context archive named exactly `project_context.zip`.
-
-```text
 You are adapting an existing repository that already contains the namespaced Cursor CLI
 work-package orchestrator and generic project-planning templates.
 
@@ -310,4 +302,3 @@ In the chat response, provide only a concise summary of the architecture-documen
 package count, main phases, important assumptions, and the download link for exactly one
 `project_orchestrator_bundle.zip`. Do not paste the planning documents, manifest, or work
 packages into chat.
-```

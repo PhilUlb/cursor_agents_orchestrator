@@ -34,7 +34,7 @@ repository-root/
 │       ├── prompts/
 │       │   ├── chatgpt-pro-create-agent-work-packages.md
 │       │   ├── chatgpt-pro-create-follow-up-work-packages.md
-│       │   └── chatgpt-pro-create-work-packages.md
+│       │   └── legacy_chatgpt-pro-create-work-packages.md
 │       └── tests/
 ├── .agent-state/
 │   ├── status.example.json
@@ -67,11 +67,17 @@ Prompt files:
 
 | File | Purpose |
 |---|---|
-| `chatgpt-pro-create-agent-work-packages.md` | preferred provider-neutral initial planning prompt |
-| `chatgpt-pro-create-follow-up-work-packages.md` | provider-neutral append-only continuation prompt |
-| `chatgpt-pro-create-work-packages.md` | retained legacy Cursor-oriented initial prompt |
+| `chatgpt-pro-create-agent-work-packages.md` | preferred provider-neutral initial planning prompt (prompt text only) |
+| `chatgpt-pro-create-follow-up-work-packages.md` | provider-neutral append-only continuation prompt (prompt text only) |
+| `legacy_chatgpt-pro-create-work-packages.md` | retained legacy Cursor-oriented initial prompt (prompt text only) |
 
-Do not delete or rename either existing initial prompt.
+Prompt files contain only the ChatGPT Pro prompt text. Operator instructions for
+attachments, import, and follow-up overlay are in sections
+[12](#12-generating-and-reimporting-project-architecture-and-work-packages-with-chatgpt-pro)
+and
+[18](#18-generating-and-applying-follow-up-work-packages).
+
+Do not delete the preferred initial prompt or the legacy-prefixed retained prompt.
 
 The planning layer has exactly one canonical location: `docs/`. There are no orchestrator
 aliases at repository root named `source/`, `architecture/`, or `work-packages/`. The source
@@ -180,7 +186,7 @@ planning layer under:
 The retained legacy Cursor-oriented initial prompt remains at:
 
 ```text
-.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md
+.tools/work-package-orchestrator/prompts/legacy_chatgpt-pro-create-work-packages.md
 ```
 
 
@@ -787,18 +793,20 @@ Create two ZIP files:
 2. all additional specifications, architecture documents, findings, and decisions as a
    file with the exact name `project_context.zip`.
 
-Then open the preferred provider-neutral prompt:
+Copy the entire contents of the preferred provider-neutral prompt into ChatGPT Pro:
 
 ```text
 .tools/work-package-orchestrator/prompts/chatgpt-pro-create-agent-work-packages.md
 ```
 
-The retained legacy Cursor-oriented initial prompt remains at
-`.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md`.
-A later append-only continuation uses a different overlay and prompt; see
-section 18.
+Attach the repository ZIP and `project_context.zip`.
 
-The preferred prompt is fully copyable and restricts ChatGPT Pro to:
+The retained legacy Cursor-oriented initial prompt is at
+`.tools/work-package-orchestrator/prompts/legacy_chatgpt-pro-create-work-packages.md`.
+Use the same attachment pattern when running that legacy prompt. A later append-only
+continuation uses a different overlay and prompt; see section 18.
+
+The prompt restricts ChatGPT Pro to modifying only:
 
 ```text
 AGENTS.md
@@ -1024,7 +1032,7 @@ They must not be removed or functionally broken. New initial imports should use
 legacy Cursor-oriented planning prompt remains at:
 
 ```text
-.tools/work-package-orchestrator/prompts/chatgpt-pro-create-work-packages.md
+.tools/work-package-orchestrator/prompts/legacy_chatgpt-pro-create-work-packages.md
 ```
 
 Direct legacy invocation remains available when an existing automation already depends
@@ -1305,7 +1313,7 @@ extraction is not transactional.
 
 ## Dedicated prompt
 
-Copy the provider-neutral follow-up prompt from:
+Copy the entire contents of the provider-neutral follow-up prompt into ChatGPT Pro:
 
 ```text
 .tools/work-package-orchestrator/prompts/chatgpt-pro-create-follow-up-work-packages.md

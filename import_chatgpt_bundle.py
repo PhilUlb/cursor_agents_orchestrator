@@ -639,7 +639,7 @@ def execute_import(
                 "Correct the exact structural or content finding above. The bundle "
                 "must follow the output contract in "
                 ".tools/work-package-orchestrator/prompts/"
-                "chatgpt-pro-create-work-packages.md.",
+                "legacy_chatgpt-pro-create-work-packages.md.",
                 repository_changed=changed,
             )
         ) from error
